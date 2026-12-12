@@ -21,6 +21,9 @@ pub struct UpdateTagPayload {
 pub struct TrackMetadata {
     pub path: String,
     pub filename: String,
+    /// Directory relative to the shared root, `/`-separated; never absolute, it gets published.
+    #[serde(default)]
+    pub folder: String,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -48,7 +51,9 @@ pub fn scan_folder<P: AsRef<Path>>(dir: P) -> Result<Vec<TrackMetadata>, String>
     let audio_extensions = ["mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "aiff"];
     let extra_extensions = ["jpg", "jpeg", "png", "webp", "pdf", "cue", "log", "nfo", "txt"];
 
-    for entry in WalkDir::new(dir)
+    let root = dir.as_ref();
+
+    for entry in WalkDir::new(root)
         .follow_links(true)
         .into_iter()
         .filter_map(|e| e.ok())
@@ -76,6 +81,12 @@ pub fn scan_folder<P: AsRef<Path>>(dir: P) -> Result<Vec<TrackMetadata>, String>
             .and_then(|s| s.to_str())
             .unwrap_or("Unknown")
             .to_string();
+
+        let folder = path
+            .parent()
+            .and_then(|p| p.strip_prefix(root).ok())
+            .map(|p| p.iter().map(|s| s.to_string_lossy()).collect::<Vec<_>>().join("/"))
+            .unwrap_or_default();
 
         let metadata = path.metadata().ok();
         let size_bytes = metadata.map(|m| m.len()).unwrap_or(0);
@@ -128,6 +139,7 @@ pub fn scan_folder<P: AsRef<Path>>(dir: P) -> Result<Vec<TrackMetadata>, String>
         tracks.push(TrackMetadata {
             path: path.to_string_lossy().to_string(),
             filename,
+            folder,
             title,
             artist,
             album,
@@ -210,6 +222,7 @@ pub fn update_track_tags(payload: UpdateTagPayload) -> Result<TrackMetadata, Str
     Ok(TrackMetadata {
         path: payload.path,
         filename,
+        folder: String::new(), // unknown here; the UI keeps the scanned one
         title: payload.title,
         artist: payload.artist,
         album: payload.album,

@@ -1,6 +1,8 @@
 export interface Track {
   path: string;
   filename: string;
+  /** Directory inside the share root, `/`-separated. */
+  folder?: string;
   title: string;
   artist: string;
   album: string;
@@ -15,6 +17,9 @@ export interface Track {
 }
 
 const AUDIO_FORMATS = ['MP3', 'FLAC', 'WAV', 'OGG', 'OPUS', 'M4A', 'AAC', 'AIFF'];
+
+/** Path inside the share root: what gets published, and recreated on download. */
+export const relPath = (t: Track): string => (t.folder ? `${t.folder}/${t.filename}` : t.filename);
 
 /** Audio, as opposed to a release extra (artwork, cue sheet, notes). */
 export const isAudioTrack = (track: Track): boolean => AUDIO_FORMATS.includes(track.format.toUpperCase());
