@@ -9,6 +9,7 @@ import { TransfersView } from './components/TransfersView';
 import { MySharesView } from './components/MySharesView';
 import { RadioView } from './components/RadioView';
 import { ListenView } from './components/ListenView';
+import { NetworkStatus } from './components/NetworkStatus';
 import { ChatView } from './components/ChatView';
 import { useChatAlerts } from './lib/useChatAlerts';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
@@ -521,10 +522,7 @@ export function App() {
 
         {/* Freenet Status & Identity */}
         <div className="flex items-center gap-4 text-xs font-mono">
-          <div className="flex items-center gap-1.5 text-neutral-400">
-            <Radio className="w-3 h-3 text-emerald-400 animate-pulse" />
-            <span className="text-[11px]">Freenet Node: <b className="text-emerald-400">127.0.0.1:7509</b></span>
-          </div>
+          <NetworkStatus />
           <div className="flex items-center gap-1 text-[11px] text-neutral-400 bg-neutral-950 px-2 py-1 rounded border border-neutral-800">
             <Shield className="w-3 h-3 text-cyan-400 shrink-0" />
             <span>@</span>
