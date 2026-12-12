@@ -123,9 +123,18 @@ export const RadioView: FC<RadioViewProps> = ({
   // Station configuration
   const [stationName, setStationName] = useState(() => localStorage.getItem('spore_station_name') || 'Spore Sovereign FM');
   useEffect(() => localStorage.setItem('spore_station_name', stationName), [stationName]);
-  const [genre, setGenre] = useState('Electronic / Ambient / IDM');
-  const [djName, setDjName] = useState(username);
-  useEffect(() => setDjName(username), [username]);
+  const [genre, setGenre] = useState(() => localStorage.getItem('spore_station_genre') ?? 'Electronic / Ambient / IDM');
+  useEffect(() => localStorage.setItem('spore_station_genre', genre), [genre]);
+  // The DJ handle follows the username until the user sets one; clearing it follows again.
+  const [djName, setDjName] = useState(() => localStorage.getItem('spore_dj_name') ?? username);
+  useEffect(() => {
+    if (localStorage.getItem('spore_dj_name') === null) setDjName(username);
+  }, [username]);
+  const changeDjName = (name: string) => {
+    if (name) localStorage.setItem('spore_dj_name', name);
+    else localStorage.removeItem('spore_dj_name');
+    setDjName(name);
+  };
   const [roomId, setRoomId] = useState(() => getOrCreateLocalRoomId());
 
   // External audio source state
@@ -827,7 +836,7 @@ export const RadioView: FC<RadioViewProps> = ({
               <input
                 type="text"
                 value={djName}
-                onChange={(e) => setDjName(e.target.value)}
+                onChange={(e) => changeDjName(e.target.value)}
                 className="w-full bg-neutral-900 border border-neutral-700 rounded px-2.5 py-1.5 text-neutral-100 focus:outline-none focus:border-emerald-500"
               />
             </div>
