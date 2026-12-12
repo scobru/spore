@@ -19,6 +19,7 @@ export const BrowseSharesModal: FC<BrowseSharesModalProps> = ({
   onDownloadAll,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   // Tracks grouped under a header row per folder.
   const items = useMemo(() => {
     const sorted = [...tracks].sort(
@@ -44,17 +45,29 @@ export const BrowseSharesModal: FC<BrowseSharesModalProps> = ({
   if (!username) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-      <div className="bg-neutral-900 border border-neutral-800 rounded-lg w-full max-w-3xl h-[520px] flex flex-col shadow-2xl overflow-hidden font-mono">
+    <dialog
+      // Opened as a modal as soon as it mounts: the browser handles Esc and focus.
+      ref={(el) => {
+        dialogRef.current = el;
+        if (el && !el.open) el.showModal();
+      }}
+      onClose={onClose}
+      aria-labelledby="browse-shares-title"
+      className="m-auto p-0 w-[calc(100%-2rem)] max-w-3xl h-[520px] open:flex flex-col bg-neutral-900 text-neutral-100 border border-neutral-800 rounded-lg shadow-2xl overflow-hidden overscroll-contain font-mono backdrop:bg-black/80 backdrop:backdrop-blur-sm"
+    >
         {/* Modal Header */}
         <div className="p-3 bg-neutral-950 border-b border-neutral-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Folder className="w-4 h-4 text-emerald-400" />
-            <span className="font-bold text-neutral-100 text-xs">
+            <h1 id="browse-shares-title" className="font-bold text-neutral-100 text-xs">
               Shared Library of <span className="text-emerald-400">@{username}</span>
-            </span>
+            </h1>
           </div>
-          <button onClick={onClose} className="text-neutral-400 hover:text-neutral-100 cursor-pointer">
+          <button
+            onClick={() => dialogRef.current?.close()}
+            aria-label="Close"
+            className="p-1 text-neutral-400 hover:text-neutral-100 cursor-pointer"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -87,7 +100,7 @@ export const BrowseSharesModal: FC<BrowseSharesModalProps> = ({
         </div>
 
         {/* Tracks Table */}
-        <div ref={scrollRef} className="flex-1 overflow-auto">
+        <div ref={scrollRef} className="flex-1 overflow-auto overscroll-contain">
           {tracks.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-neutral-500 font-sans text-xs">
               This peer has not published any public folders yet.
@@ -110,10 +123,10 @@ export const BrowseSharesModal: FC<BrowseSharesModalProps> = ({
                   const item = items[i];
                   if ('files' in item) return (
                     <tr key={i} data-index={i} ref={measureRef} className="bg-neutral-950/60">
-                      <td colSpan={5} className="py-2 px-3 text-neutral-400">
+                      <th scope="colgroup" colSpan={5} className="py-2 px-3 text-left font-normal text-neutral-400">
                         <Folder className="w-3.5 h-3.5 inline mr-2 text-emerald-400" />
                         {item.folder || '/'}
-                      </td>
+                      </th>
                       <td className="py-2 px-3 text-center">
                         <button
                           onClick={() => onDownloadAll(item.files, username)}
@@ -149,6 +162,7 @@ export const BrowseSharesModal: FC<BrowseSharesModalProps> = ({
                         onClick={() => onDownloadTrack(track, username)}
                         className="p-1 rounded bg-neutral-800 hover:bg-emerald-600 hover:text-neutral-950 text-neutral-300 transition-colors cursor-pointer"
                         title="Download track"
+                        aria-label={`Download ${track.title}`}
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
@@ -160,7 +174,6 @@ export const BrowseSharesModal: FC<BrowseSharesModalProps> = ({
             </table>
           )}
         </div>
-      </div>
-    </div>
+    </dialog>
   );
 };

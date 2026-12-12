@@ -493,11 +493,9 @@ export function App() {
             <MessageSquare className="w-3.5 h-3.5" />
             Chat
             {unreadChat > 0 && (
-              <span
-                aria-label={`${unreadChat} unread messages`}
-                className="px-1.5 py-0.2 rounded-full bg-emerald-500 text-neutral-950 text-[10px] font-bold"
-              >
+              <span className="px-1.5 py-0.2 rounded-full bg-emerald-500 text-neutral-950 text-[10px] font-bold">
                 {unreadChat > 99 ? '99+' : unreadChat}
+                <span className="sr-only"> unread messages</span>
               </span>
             )}
           </button>
