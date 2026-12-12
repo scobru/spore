@@ -86,7 +86,14 @@ export function ListenerApp() {
         void audioRef.current.play().catch(() => {});
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      // The broadcaster's node is up but nothing on it takes radio listeners: Spore isn't
+      // broadcasting (any more), or the invite is from an earlier broadcast.
+      setError(
+        /refused the channel/.test(message)
+          ? `The broadcaster isn't broadcasting this any more: ask for a new invite code. (${message})`
+          : message
+      );
       setListening(false);
       setState(null);
     }
