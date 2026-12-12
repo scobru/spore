@@ -20,11 +20,12 @@ import {
   Mic,
   MonitorSpeaker,
   Link2,
+  TriangleAlert,
 } from 'lucide-react';
 import { Track } from '../types';
 import { lobby } from '../lib/freenetLobby';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
-import { startPcmPlayback } from '../lib/rtc';
+import { newAudioContext, startPcmPlayback } from '../lib/rtc';
 import { createRadioOffer, completeRadioOffer, joinRadioOffer, inviteNeedsAnswer } from '../lib/webrtcSignal';
 import {
   FreenetRadioBroadcaster,
@@ -62,6 +63,45 @@ interface ListenerConnection {
   id: string;
   pc: RTCPeerConnection;
   state: RTCPeerConnectionState;
+}
+
+const SILENCE_AFTER_MS = 3000;
+
+/**
+ * True once `stream` has had a peak level of exactly 0 for SILENCE_AFTER_MS while `active`, i.e.
+ * only silence goes out (nothing playing, a CORS-tainted URL, a source that stopped delivering).
+ */
+function useSilentStream(stream: MediaStream | null, active: boolean): boolean {
+  const [silent, setSilent] = useState(false);
+  useEffect(() => {
+    setSilent(false);
+    if (!active || !stream) return;
+    if (stream.getAudioTracks().length === 0) {
+      setSilent(true);
+      return;
+    }
+    const ctx = newAudioContext();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    let lastSound = performance.now();
+    const timer = setInterval(() => {
+      // A context that isn't running reads zeros without the stream being silent: don't warn then.
+      if (ctx.state === 'running') {
+        analyser.getFloatTimeDomainData(samples);
+        if (samples.some((x) => x !== 0)) lastSound = performance.now();
+      } else {
+        lastSound = performance.now();
+      }
+      setSilent(performance.now() - lastSound >= SILENCE_AFTER_MS);
+    }, 250);
+    return () => {
+      clearInterval(timer);
+      void ctx.close().catch(() => {});
+    };
+  }, [stream, active]);
+  return silent;
 }
 
 export const RadioView: FC<RadioViewProps> = ({
@@ -105,6 +145,7 @@ export const RadioView: FC<RadioViewProps> = ({
 
   // Radio operational state
   const [isBroadcasting, setIsBroadcasting] = useState(false);
+  const transmittingSilence = useSilentStream(activeBroadcastStream, isBroadcasting);
   const [uptimeSeconds, setUptimeSeconds] = useState(0);
   const [lastHeartbeatSecsAgo, setLastHeartbeatSecsAgo] = useState(0);
   const [ringSlot, setRingSlot] = useState(0);
@@ -748,6 +789,17 @@ export const RadioView: FC<RadioViewProps> = ({
             </button>
           </div>
         </div>
+
+        {transmittingSilence && (
+          <div
+            role="alert"
+            className="max-w-6xl mx-auto mt-4 px-4 py-2.5 flex items-center gap-2 bg-amber-950/60 border border-amber-500/60 rounded-lg text-xs font-mono text-amber-300"
+          >
+            <TriangleAlert className="w-4 h-4 shrink-0" />
+            Only silence is being transmitted: the source's peak level is 0. Check that something is playing
+            and the audio source is connected.
+          </div>
+        )}
 
         {/* Station Settings Inline Drawer */}
         {isEditingSettings && (
