@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { Track } from '../types';
 import { lobby } from '../lib/freenetLobby';
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
+import { startPcmPlayback } from '../lib/rtc';
 import { createRadioOffer, completeRadioOffer, joinRadioOffer, inviteNeedsAnswer } from '../lib/webrtcSignal';
 import {
   FreenetRadioBroadcaster,
@@ -94,6 +96,9 @@ export const RadioView: FC<RadioViewProps> = ({
   const [sourceStatus, setSourceStatus] = useState<string | null>(null);
   const externalAudioElRef = useRef<HTMLAudioElement | null>(null);
   const externalAudioCtxRef = useRef<AudioContext | null>(null);
+  const nativeSystemAudioRef = useRef(false);
+  const [outputDevices, setOutputDevices] = useState<{ name: string; description: string }[]>([]);
+  const [selectedOutput, setSelectedOutput] = useState(''); // '' = default output
 
   const activeBroadcastStream = sourceMode === 'playlist' ? broadcastStream : externalStream;
 
@@ -310,6 +315,10 @@ export const RadioView: FC<RadioViewProps> = ({
       void externalAudioCtxRef.current.close().catch(() => {});
       externalAudioCtxRef.current = null;
     }
+    if (nativeSystemAudioRef.current) {
+      nativeSystemAudioRef.current = false;
+      invoke('system_audio_stop').catch((e) => console.error('[radio] system_audio_stop failed:', e));
+    }
     setSourceStatus(null);
   };
 
@@ -352,9 +361,62 @@ export const RadioView: FC<RadioViewProps> = ({
     }
   };
 
+  // WebKitGTK's getDisplayMedia can't share audio, so on Linux the backend records the default
+  // output's monitor (system_audio.rs) and streams PCM here.
+  const nativeSystemAudio = isTauri() && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+
+  const refreshOutputDevices = async () => {
+    try {
+      const devices = await invoke<{ name: string; description: string }[]>('system_audio_devices');
+      // Only on change: refreshing on focus must not re-render the list the user is opening.
+      setOutputDevices((cur) => (JSON.stringify(cur) === JSON.stringify(devices) ? cur : devices));
+      setSelectedOutput((cur) => (cur && !devices.some((d) => d.name === cur) ? '' : cur));
+    } catch (err) {
+      setSourceError(String(err));
+    }
+  };
+
+  useEffect(() => {
+    if (sourceMode === 'system' && nativeSystemAudio) void refreshOutputDevices();
+  }, [sourceMode]);
+
+  const handleConnectNativeSystemAudio = async () => {
+    // Created before any await: WebKit only lets an AudioContext run if made inside the click.
+    const playback = startPcmPlayback();
+    const onPcm = new Channel<ArrayBuffer | string>();
+    onPcm.onmessage = (msg) => {
+      if (typeof msg !== 'string') {
+        playback.pcm.push(new Int16Array(msg));
+        return;
+      }
+      // The capture ended on the Rust side; tear down what's left here.
+      nativeSystemAudioRef.current = false;
+      playback.stream.getTracks().forEach((t) => t.stop());
+      void playback.ctx.close().catch(() => {});
+      if (externalAudioCtxRef.current === playback.ctx) externalAudioCtxRef.current = null;
+      setExternalStream((s) => (s === playback.stream ? null : s));
+      setSourceStatus(null);
+      setSourceError(msg);
+    };
+    externalAudioCtxRef.current = playback.ctx;
+    try {
+      await invoke('system_audio_start', { device: selectedOutput || null, onPcm });
+    } catch (err) {
+      void playback.ctx.close().catch(() => {});
+      externalAudioCtxRef.current = null;
+      setSourceError(String(err));
+      return;
+    }
+    nativeSystemAudioRef.current = true;
+    setExternalStream(playback.stream);
+    const output = outputDevices.find((d) => d.name === selectedOutput);
+    setSourceStatus(`Connected: ${output ? output.description : 'System Audio (default output)'}`);
+  };
+
   const handleConnectSystemAudio = async () => {
     setSourceError(null);
     stopExternalSource();
+    if (nativeSystemAudio) return handleConnectNativeSystemAudio();
     try {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
       displayStream.getVideoTracks().forEach((vt) => {
@@ -784,10 +846,26 @@ export const RadioView: FC<RadioViewProps> = ({
               )}
 
               {sourceMode === 'system' && (
-                <div className="flex items-center justify-between gap-3 text-xs font-mono">
-                  <span className="text-neutral-400">
-                    Capture audio from another app or system output (enable "Share audio" in the picker).
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                  {nativeSystemAudio ? (
+                    <select
+                      value={selectedOutput}
+                      onChange={(e) => setSelectedOutput(e.target.value)}
+                      onFocus={() => void refreshOutputDevices()}
+                      className="flex-1 min-w-[180px] bg-neutral-950 border border-neutral-800 rounded px-2.5 py-1.5 text-neutral-200"
+                    >
+                      <option value="">Default Audio Output</option>
+                      {outputDevices.map((d) => (
+                        <option key={d.name} value={d.name}>
+                          {d.description}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-neutral-400">
+                      Capture audio from another app or system output (enable "Share audio" in the picker).
+                    </span>
+                  )}
                   <button
                     onClick={() => void handleConnectSystemAudio()}
                     className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-neutral-950 font-bold rounded shrink-0 cursor-pointer"

@@ -12,7 +12,7 @@
         pkgs = nixpkgs.legacyPackages.${system};
 
         # Native libs Tauri links against on Linux (webkit/gtk/libsoup).
-        linuxLibs = with pkgs; [ webkitgtk_4_1 gtk3 libsoup_3 glib-networking openssl alsa-lib ]
+        linuxLibs = with pkgs; [ webkitgtk_4_1 gtk3 libsoup_3 glib-networking openssl alsa-lib libpulseaudio ]
           # WebKitGTK plays <audio>/Web Audio/WebRTC through GStreamer; without these, audio silently fails.
           ++ (with pkgs.gst_all_1; [ gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav ]);
 
@@ -67,10 +67,11 @@
         };
 
         # `nix run .#dev` → `cargo tauri dev` (vite + app with hot reload) inside the dev shell env.
+        # Extra args go to `cargo tauri dev`, e.g. `nix run .#dev -- --config '{...}'` for a second instance.
         apps.dev = {
           type = "app";
           program = toString (pkgs.writeShellScript "spore-dev" ''
-            exec ${pkgs.nix}/bin/nix develop "''${SPORE_FLAKE:-.}" --command sh -c '[ -d node_modules ] || npm ci; cargo tauri dev'
+            exec ${pkgs.nix}/bin/nix develop "''${SPORE_FLAKE:-.}" --command sh -c '[ -d node_modules ] || npm ci; exec cargo tauri dev "$@"' spore-dev "$@"
           '');
         };
       });
