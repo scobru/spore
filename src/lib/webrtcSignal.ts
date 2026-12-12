@@ -6,7 +6,8 @@
 // shortcut: STUN-only (stun.l.google.com), no TURN relay, so a connection between two peers both behind
 // symmetric NAT can fail to establish. Upgrade: add a TURN server to RTC_CONFIG when that happens often.
 import { createPeerConnection, usingLibp2p } from "./rtc";
-import { decodeLibp2pInvite, encodeLibp2pInvite, isLibp2pInvite, libp2p, Libp2pRadioSession } from "./libp2p";
+import { libp2p, Libp2pRadioSession } from "./libp2p";
+import { decodeLibp2pInvite, encodeLibp2pInvite, isLibp2pInvite } from "./libp2pRadio";
 
 // In libp2p mode an invite is "lp2p:" + the broadcaster's PeerId and addresses: listeners dial it
 // directly, so there's no answer code. Any lp2p: invite is joined over libp2p, whatever the backend.
