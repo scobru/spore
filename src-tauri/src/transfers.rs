@@ -2,25 +2,34 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-/// Sanitize a filename so a remote peer cannot traverse directories.
-fn sanitize_filename(name: &str) -> String {
-    let base = Path::new(name)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("download.bin");
-    let cleaned: String = base
-        .chars()
-        .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
-            c if c.is_control() => '_',
-            c => c,
+/// Turn a peer-supplied relative path into one that cannot leave the download directory.
+fn sanitize_path(name: &str) -> PathBuf {
+    let safe: PathBuf = name
+        .split(['/', '\\'])
+        // Windows ignores trailing dots and spaces, so ".. " would otherwise still mean "..".
+        .map(|seg| seg.trim_end_matches(['.', ' ']))
+        .filter(|seg| !seg.is_empty())
+        .map(|seg| {
+            seg.chars()
+                .map(|c| match c {
+                    '<' | '>' | ':' | '"' | '|' | '?' | '*' => '_',
+                    c if c.is_control() => '_',
+                    c => c,
+                })
+                .collect::<String>()
         })
         .collect();
-    if cleaned.is_empty() {
-        "download.bin".to_string()
+    if safe.as_os_str().is_empty() {
+        PathBuf::from("download.bin")
     } else {
-        cleaned
+        safe
     }
+}
+
+fn part_path(dir: &Path, rel: &Path) -> PathBuf {
+    let mut p = dir.join(rel).into_os_string();
+    p.push(".part");
+    p.into()
 }
 
 pub fn default_download_dir() -> Result<String, String> {
@@ -54,10 +63,9 @@ pub fn write_file_chunk(
     data: &[u8],
 ) -> Result<String, String> {
     let dir = Path::new(dest_dir);
-    fs::create_dir_all(dir).map_err(|e| format!("Failed to create download dir: {}", e))?;
-
-    let safe_name = sanitize_filename(filename);
-    let part_path = dir.join(format!("{}.part", safe_name));
+    let part_path = part_path(dir, &sanitize_path(filename));
+    fs::create_dir_all(part_path.parent().unwrap_or(dir))
+        .map_err(|e| format!("Failed to create download dir: {}", e))?;
 
     let mut file = OpenOptions::new()
         .create(true)
@@ -79,8 +87,8 @@ pub fn finalize_download(
     expected_blake3: &str,
 ) -> Result<String, String> {
     let dir = Path::new(dest_dir);
-    let safe_name = sanitize_filename(filename);
-    let part_path = dir.join(format!("{}.part", safe_name));
+    let rel = sanitize_path(filename);
+    let part_path = part_path(dir, &rel);
 
     if !part_path.exists() {
         return Err("Partial download file not found".to_string());
@@ -100,13 +108,13 @@ pub fn finalize_download(
         }
     }
 
-    let mut final_path = dir.join(&safe_name);
+    let mut final_path = dir.join(&rel);
     if final_path.exists() {
-        let stem = Path::new(&safe_name)
+        let stem = rel
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("file");
-        let ext = Path::new(&safe_name)
+        let ext = rel
             .extension()
             .and_then(|s| s.to_str())
             .unwrap_or("");
@@ -117,7 +125,7 @@ pub fn finalize_download(
             } else {
                 format!("{} ({}).{}", stem, counter, ext)
             };
-            let p = dir.join(candidate);
+            let p = final_path.with_file_name(candidate);
             if !p.exists() {
                 final_path = p;
                 break;
@@ -134,10 +142,29 @@ pub fn finalize_download(
 
 pub fn cancel_download_part(dest_dir: &str, filename: &str) -> Result<(), String> {
     let dir = Path::new(dest_dir);
-    let safe_name = sanitize_filename(filename);
-    let part_path = dir.join(format!("{}.part", safe_name));
+    let part_path = part_path(dir, &sanitize_path(filename));
     if part_path.exists() {
         fs::remove_file(&part_path).map_err(|e| format!("Failed to remove part file: {}", e))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_paths_stay_inside_download_dir() {
+        for (input, want) in [
+            ("Artist/Album/cover.jpg", "Artist/Album/cover.jpg"),
+            ("../../x", "x"),
+            ("..\\.. \\x", "x"),
+            ("/etc/passwd", "etc/passwd"),
+            ("C:\\Windows\\a.dll", "C_/Windows/a.dll"),
+            ("a/.../b", "a/b"),
+            ("..", "download.bin"),
+        ] {
+            assert_eq!(sanitize_path(input), want.split('/').collect::<PathBuf>(), "{input}");
+        }
+    }
 }

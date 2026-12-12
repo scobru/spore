@@ -20,7 +20,7 @@ import { createPeerConnection, usingLibp2p } from "./rtc";
 import { libp2p } from "./libp2p";
 import { currentP2pCodeHash, resolveP2pContract } from "./contractPointer";
 import p2pWasmUrl from "../wasm/p2p_contract.wasm?url";
-import { SearchResult, Track } from "../types";
+import { SearchResult, Track, relPath } from "../types";
 
 export const DEFAULT_FREENET_WS_URL = "ws://127.0.0.1:7509/v1/contract/command";
 const DIRECTORY_ROOM_ID = "spore-p2p-directory-v1";
@@ -370,7 +370,7 @@ export async function publishCatalogToFreenet(
     const ts = Date.now();
     const capped = shares.slice(0, 2000);
     const catalogTracks: CatalogTrack[] = capped.map((t) => ({
-      filename: t.filename,
+      filename: relPath(t),
       title: t.title,
       artist: t.artist,
       album: t.album,
@@ -421,6 +421,7 @@ export async function fetchNetworkCatalogs(
       const catState = await getOrNull(api, catKey);
       const tracks = catState?.catalog?.tracks || [];
       tracks.forEach((ct, i) => {
+        const cut = ct.filename.lastIndexOf('/');
         results.push({
           id: `net-${peer.peer_id}-${ct.blake3_hash || i}`,
           peerUser: peer.username,
@@ -430,6 +431,8 @@ export async function fetchNetworkCatalogs(
           speedKbps: 5000,
           track: {
             ...ct,
+            folder: ct.filename.slice(0, Math.max(cut, 0)),
+            filename: ct.filename.slice(cut + 1),
             path: "",
           },
         });
@@ -820,7 +823,7 @@ export class FreenetP2pNode {
       try {
         const finalPath = await invoke<string>("finalize_download", {
           destDir: dl.destDir,
-          filename: dl.track.filename,
+          filename: relPath(dl.track),
           expectedBlake3: dl.track.blake3_hash,
         });
         this.activeDownloads.delete(msg.transferId);
@@ -903,7 +906,7 @@ export class FreenetP2pNode {
     try {
       await invoke("write_file_chunk", {
         destDir: dl.destDir,
-        filename: dl.track.filename,
+        filename: relPath(dl.track),
         offset,
         data: Array.from(chunk),
       });
@@ -1082,7 +1085,7 @@ export class FreenetP2pNode {
         dl.receivedBytes = 0;
         dl.lastTickBytes = 0;
         try {
-          await invoke("cancel_download_part", { destDir: dl.destDir, filename: dl.track.filename });
+          await invoke("cancel_download_part", { destDir: dl.destDir, filename: relPath(dl.track) });
         } catch (e) {
           console.error("[Spore P2P] Could not remove bad .part file before retry:", e);
         }

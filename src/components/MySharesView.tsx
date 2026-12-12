@@ -1,4 +1,4 @@
-import { useState, useRef, FC } from 'react';
+import { useState, useRef, useEffect, FC } from 'react';
 import { useVirtualRows } from '../lib/useVirtualRows';
 import { Folder, FolderCheck, RefreshCw, HardDrive, Music, Disc, Hash, Globe2, Play, Pencil } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
@@ -18,12 +18,13 @@ export const MySharesView: FC<MySharesViewProps> = ({
   onPlayTrack,
   onPublishCatalog,
 }) => {
-  const [folderPath, setFolderPath] = useState('D:\\Music');
+  const [folderPath, setFolderPath] = useState(() => localStorage.getItem('spore_share_dir') || 'D:\\Music');
   const [isScanning, setIsScanning] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [scanMessage, setScanMessage] = useState('');
   const [publishedToFreenet, setPublishedToFreenet] = useState(false);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
+  useEffect(() => localStorage.setItem('spore_share_dir', folderPath), [folderPath]);
 
   const handleScan = async () => {
     if (!folderPath) return;
@@ -44,7 +45,7 @@ export const MySharesView: FC<MySharesViewProps> = ({
   };
 
   const handleTrackUpdated = (updatedTrack: Track) => {
-    const updatedList = shares.map((t) => (t.path === updatedTrack.path ? updatedTrack : t));
+    const updatedList = shares.map((t) => (t.path === updatedTrack.path ? { ...updatedTrack, folder: t.folder } : t));
     onSetShares(updatedList);
     setScanMessage(`Updated metadata & rehashed: ${updatedTrack.artist} — ${updatedTrack.title}`);
   };

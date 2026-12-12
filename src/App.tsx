@@ -3,12 +3,13 @@ import { Search, ArrowDownUp, HardDrive, Radio, Shield, Settings, MessageSquare 
 import { SettingsView } from './components/SettingsView';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
-import { Track, SearchResult, TransferItem, isAudioTrack } from './types';
+import { Track, SearchResult, TransferItem, isAudioTrack, relPath } from './types';
 import { SearchView } from './components/SearchView';
 import { TransfersView } from './components/TransfersView';
 import { MySharesView } from './components/MySharesView';
 import { RadioView } from './components/RadioView';
 import { ChatView } from './components/ChatView';
+import { useChatAlerts } from './lib/useChatAlerts';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
 import { BrowseSharesModal } from './components/BrowseSharesModal';
 import {
@@ -60,6 +61,7 @@ export function App() {
   const [radioSourceMode, setRadioSourceMode] = useState<'playlist' | 'mic' | 'system' | 'url'>('playlist');
 
   const [myPeerId] = useState(() => getOrCreatePeerId());
+  const unreadChat = useChatAlerts(myPeerId, activeTab === 'chat');
   const [username, setUsername] = useState(() => getStoredUsername());
   const [downloadDir, setDownloadDir] = useState(() => {
     try {
@@ -243,7 +245,8 @@ export function App() {
           t.title.toLowerCase().includes(q) ||
           t.artist.toLowerCase().includes(q) ||
           t.album.toLowerCase().includes(q) ||
-          t.genre.toLowerCase().includes(q)
+          t.genre.toLowerCase().includes(q) ||
+          relPath(t).toLowerCase().includes(q)
       )
       .map((t, i) => ({
         id: `res-local-${i}-${t.blake3_hash.slice(0, 8)}`,
@@ -261,6 +264,7 @@ export function App() {
         r.track.artist.toLowerCase().includes(q) ||
         r.track.album.toLowerCase().includes(q) ||
         r.track.genre.toLowerCase().includes(q) ||
+        relPath(r.track).toLowerCase().includes(q) ||
         r.peerUser.toLowerCase().includes(q)
     );
 
@@ -391,7 +395,7 @@ export function App() {
   const handleCancelTransfer = (id: string) => {
     const target = transfers.find((t) => t.id === id);
     if (target && target.type === 'download') {
-      p2pNodeRef.current?.cancelDownload(id, target.peerId, downloadDir, target.track.filename);
+      p2pNodeRef.current?.cancelDownload(id, target.peerId, downloadDir, relPath(target.track));
     }
     setTransfers((prev) => prev.filter((t) => t.id !== id));
   };
@@ -488,6 +492,14 @@ export function App() {
           >
             <MessageSquare className="w-3.5 h-3.5" />
             Chat
+            {unreadChat > 0 && (
+              <span
+                aria-label={`${unreadChat} unread messages`}
+                className="px-1.5 py-0.2 rounded-full bg-emerald-500 text-neutral-950 text-[10px] font-bold"
+              >
+                {unreadChat > 99 ? '99+' : unreadChat}
+              </span>
+            )}
           </button>
 
           <button

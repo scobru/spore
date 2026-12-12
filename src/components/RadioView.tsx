@@ -81,7 +81,8 @@ export const RadioView: FC<RadioViewProps> = ({
   listenLink,
 }) => {
   // Station configuration
-  const [stationName, setStationName] = useState('Spore Sovereign FM');
+  const [stationName, setStationName] = useState(() => localStorage.getItem('spore_station_name') || 'Spore Sovereign FM');
+  useEffect(() => localStorage.setItem('spore_station_name', stationName), [stationName]);
   const [genre, setGenre] = useState('Electronic / Ambient / IDM');
   const [djName, setDjName] = useState(username);
   useEffect(() => setDjName(username), [username]);

@@ -1,7 +1,7 @@
 import { useState, useRef, FC } from 'react';
 import { useVirtualRows } from '../lib/useVirtualRows';
 import { Search, Download, FolderSearch, Play, X, SlidersHorizontal, Check, Disc, RefreshCw } from 'lucide-react';
-import { SearchResult, Track } from '../types';
+import { SearchResult, Track, relPath } from '../types';
 
 interface SearchViewProps {
   results: SearchResult[];
@@ -48,6 +48,7 @@ export const SearchView: FC<SearchViewProps> = ({
       res.track.title.toLowerCase().includes(query.toLowerCase()) ||
       res.track.artist.toLowerCase().includes(query.toLowerCase()) ||
       res.track.album.toLowerCase().includes(query.toLowerCase()) ||
+      relPath(res.track).toLowerCase().includes(query.toLowerCase()) ||
       res.peerUser.toLowerCase().includes(query.toLowerCase());
 
     const isExtra = extraFormats.includes(res.track.format.toUpperCase());
@@ -218,7 +219,7 @@ export const SearchView: FC<SearchViewProps> = ({
                         <Play className="w-3.5 h-3.5 fill-current" />
                       </button>
                     </td>
-                    <td className="py-1.5 px-3 font-sans font-medium text-neutral-100 truncate max-w-[200px]">
+                    <td title={relPath(res.track)} className="py-1.5 px-3 font-sans font-medium text-neutral-100 truncate max-w-[200px]">
                       {res.track.title}
                     </td>
                     <td className="py-1.5 px-3 font-sans text-neutral-300 truncate max-w-[150px]">

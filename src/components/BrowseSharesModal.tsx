@@ -1,7 +1,7 @@
-import { useRef, FC } from 'react';
+import { useMemo, useRef, FC } from 'react';
 import { useVirtualRows } from '../lib/useVirtualRows';
 import { X, Folder, Download, Disc } from 'lucide-react';
-import { Track } from '../types';
+import { Track, relPath } from '../types';
 
 interface BrowseSharesModalProps {
   username: string | null;
@@ -19,7 +19,27 @@ export const BrowseSharesModal: FC<BrowseSharesModalProps> = ({
   onDownloadAll,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const { rows: virtualRows, padTop, padBottom, measureRef } = useVirtualRows(tracks.length, scrollRef, 34);
+  // Tracks grouped under a header row per folder.
+  const items = useMemo(() => {
+    const sorted = [...tracks].sort(
+      (a, b) => (a.folder ?? '').localeCompare(b.folder ?? '') || relPath(a).localeCompare(relPath(b))
+    );
+    const out: ({ folder: string; files: Track[] } | { track: Track })[] = [];
+    let group: Track[] | undefined;
+    let current: string | undefined;
+    for (const track of sorted) {
+      const folder = track.folder ?? '';
+      if (folder !== current) {
+        current = folder;
+        group = [];
+        out.push({ folder, files: group });
+      }
+      group!.push(track);
+      out.push({ track });
+    }
+    return out;
+  }, [tracks]);
+  const { rows: virtualRows, padTop, padBottom, measureRef } = useVirtualRows(items.length, scrollRef, 34);
 
   if (!username) return null;
 
@@ -86,11 +106,31 @@ export const BrowseSharesModal: FC<BrowseSharesModalProps> = ({
               </thead>
               <tbody className="divide-y divide-neutral-900">
                 {padTop > 0 && <tr style={{ height: padTop }} />}
-                {virtualRows.map(({ index: i }) => { const track = tracks[i]; return (
+                {virtualRows.map(({ index: i }) => {
+                  const item = items[i];
+                  if ('files' in item) return (
+                    <tr key={i} data-index={i} ref={measureRef} className="bg-neutral-950/60">
+                      <td colSpan={5} className="py-2 px-3 text-neutral-400">
+                        <Folder className="w-3.5 h-3.5 inline mr-2 text-emerald-400" />
+                        {item.folder || '/'}
+                      </td>
+                      <td className="py-2 px-3 text-center">
+                        <button
+                          onClick={() => onDownloadAll(item.files, username)}
+                          className="p-1 rounded bg-neutral-800 hover:bg-emerald-600 hover:text-neutral-950 text-neutral-300 transition-colors cursor-pointer"
+                          title="Download folder"
+                          aria-label={`Download folder ${item.folder || '/'}`}
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                  const { track } = item;
+                  return (
                   <tr key={i} data-index={i} ref={measureRef} className="hover:bg-neutral-800/40">
                     <td className="py-2 px-3 font-sans text-neutral-200">
-                      <span className="text-neutral-500 font-mono mr-2">{(i + 1).toString().padStart(2, '0')}</span>
-                      {track.title}
+                      <span title={relPath(track)}>{track.title}</span>
                     </td>
                     <td className="py-2 px-2 text-center">
                       <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-950 text-amber-400 border border-amber-800/60 font-bold">
