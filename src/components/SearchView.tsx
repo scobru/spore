@@ -221,6 +221,9 @@ export const SearchView: FC<SearchViewProps> = ({
                     </td>
                     <td title={relPath(res.track)} className="py-1.5 px-3 font-sans font-medium text-neutral-100 truncate max-w-[200px]">
                       {res.track.title}
+                      {res.track.folder && (
+                        <div className="text-[10px] font-mono font-normal text-neutral-400 truncate">{res.track.folder}/</div>
+                      )}
                     </td>
                     <td className="py-1.5 px-3 font-sans text-neutral-300 truncate max-w-[150px]">
                       {res.track.artist}
