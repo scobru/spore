@@ -7,15 +7,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { ChannelTransport, RustDataChannel, startPcmPlayback, tapPcm, usingLibp2p } from './rtc';
 import { RtcChannel, RtcNode } from './rtcNode';
+import { RADIO_PROTOCOL } from './libp2pRadio';
 
 /** Spore's data channels. The opener's first message is the channel's label; after that every
  * message has a leading type byte (1 text, 0 binary), since channels don't tell them apart. */
 const P2P_PROTOCOL = '/spore/p2p/1';
-/** Radio: listeners open it to the broadcaster and send their invite's ticket; the broadcaster
- * then sends one Opus packet per message. A listener on the relayed stream sends `<ticket> stream`
- * instead: then the channel only tells the broadcaster it's there, and the broadcaster sends the
- * stream's new ticket on it when the stream moves to another relay. */
-const RADIO_PROTOCOL = '/spore/radio/1';
 /** How long starting a broadcast waits for a relay to take the stream. */
 const PUBLISH_WAIT_MS = 10_000;
 
@@ -113,7 +109,19 @@ export interface RuntimeUpdate {
   available: boolean;
 }
 
-/** rtc-node's `status`: what the network view draws. */
+/** The parts of rtc-node's `status` that reachability() reads. */
+interface NodeStatus {
+  connections: unknown[];
+  /** Relays we hold a reservation on: peers reach us through them. */
+  reservations: string[];
+  /** Whether we relay for others, which the node does only while a public address is confirmed. */
+  relaying: boolean;
+}
+
+/** How peers reach us: `public` (a confirmed public address), `relayed` (through relays, or only
+ * by our own outbound connections), `disconnected` (no connections, or the node isn't running). */
+export type Reachability = 'public' | 'relayed' | 'disconnected';
+
 const decoder = new TextDecoder();
 
 /** Per-listener radio packet counts, logged when the listener leaves. */
@@ -159,6 +167,8 @@ class Libp2pLink {
   private readonly invites = new Map<string, { session: Libp2pRadioSession; channel: RtcChannel | null }>();
   /** Called for channels remote peers open. */
   onChannel: ((dc: RTCDataChannel, peer: string, label: string) => void) | null = null;
+  /** Our addresses AutoNAT confirmed reachable from outside (`reachability` node events). */
+  private readonly publicAddrs = new Set<string>();
   private player: { ctx: AudioContext; session: Libp2pRadioSession; channel: RtcChannel | null; sub: RtcChannel | null } | null = null;
   private broadcast: Broadcast | null = null;
 
@@ -211,11 +221,28 @@ class Libp2pLink {
       this.started = null; // the next start() reconnects (or restarts the node)
       this.player?.session.setState('disconnected');
     });
-    node.addEventListener('node', (e) => console.debug('[libp2p]', (e as CustomEvent).detail));
+    this.publicAddrs.clear();
+    node.addEventListener('node', (e) => {
+      const event = (e as CustomEvent).detail;
+      console.debug('[libp2p]', event);
+      if (event?.type === 'reachability') {
+        if (event.reachable) this.publicAddrs.add(event.addr);
+        else this.publicAddrs.delete(event.addr);
+      }
+    });
     await node.register(P2P_PROTOCOL, (channel) => this.onIncoming(channel));
     await node.register(RADIO_PROTOCOL, (channel) => this.onListener(channel));
     console.info(`[libp2p] rtc-node ${node.peerId} ready`);
     return { node, info: { peerId: node.peerId, hint: node.hint, warnings } };
+  }
+
+  /** How peers reach us right now. Doesn't start the node: not running is `disconnected`. */
+  async reachability(): Promise<Reachability> {
+    const started = this.started && (await this.started.catch(() => null));
+    if (!started) return 'disconnected';
+    const status = await started.node.status<NodeStatus>();
+    if (status.relaying || this.publicAddrs.size > 0) return 'public';
+    return status.connections.length > 0 ? 'relayed' : 'disconnected';
   }
 
   private async node(): Promise<RtcNode> {
@@ -577,31 +604,3 @@ export const libp2p = new Libp2pLink();
 // Outside libp2p mode, stop one left over from before the switch (lp2p: radio invites restart it).
 // Not in libp2p mode, or using a local node: Spore's own node (left from before a reload) stops.
 if (!usingLibp2p() || usingLocalNode()) void invoke('rtc_node_stop').catch((err) => console.warn('[libp2p] stopping rtc-node failed:', err));
-
-/** Radio invite codes for libp2p mode: no answer code needed. `stream`, the relayed stream's
- * ticket, is optional: without it (or from an older Spore), listeners dial the broadcaster. */
-const INVITE_PREFIX = 'lp2p:';
-
-export const isLibp2pInvite = (code: string): boolean => code.trim().startsWith(INVITE_PREFIX);
-
-export function encodeLibp2pInvite(peer: string, hint: string, ticket: string, stream: string | null): string {
-  return INVITE_PREFIX + btoa(JSON.stringify({ peer, hint, ticket, ...(stream ? { stream } : {}) }));
-}
-
-export function decodeLibp2pInvite(code: string): { peer: string; hint?: string; ticket: string; stream?: string } {
-  const parsed = JSON.parse(atob(code.trim().slice(INVITE_PREFIX.length))) as {
-    peer?: unknown;
-    hint?: unknown;
-    ticket?: unknown;
-    stream?: unknown;
-  };
-  if (
-    typeof parsed.peer !== 'string' ||
-    typeof parsed.ticket !== 'string' ||
-    (parsed.hint !== undefined && typeof parsed.hint !== 'string') ||
-    (parsed.stream !== undefined && typeof parsed.stream !== 'string')
-  ) {
-    throw new Error('That libp2p invite code is malformed or from an older Spore');
-  }
-  return { peer: parsed.peer, hint: parsed.hint as string | undefined, ticket: parsed.ticket, stream: parsed.stream as string | undefined };
-}
