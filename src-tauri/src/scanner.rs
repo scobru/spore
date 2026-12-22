@@ -45,14 +45,19 @@ pub fn hash_file_blake3<P: AsRef<Path>>(path: P) -> Result<String, String> {
     Ok(hasher.finalize().to_hex().to_string())
 }
 
-/// Scans a directory recursively for audio files and release extras.
-pub fn scan_folder<P: AsRef<Path>>(dir: P) -> Result<Vec<TrackMetadata>, String> {
-    let mut tracks = Vec::new();
+/// Scans a directory recursively for audio files and release extras. Calls `on_progress(done, total)`, in files,
+/// once they are counted and after each one.
+pub fn scan_folder<P: AsRef<Path>>(
+    dir: P,
+    mut on_progress: impl FnMut(usize, usize),
+) -> Result<Vec<TrackMetadata>, String> {
     let audio_extensions = ["mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "aiff"];
     let extra_extensions = ["jpg", "jpeg", "png", "webp", "pdf", "cue", "log", "nfo", "txt"];
 
     let root = dir.as_ref();
 
+    // Listing is quick next to reading and hashing: do it first, so progress has a total.
+    let mut files = Vec::new();
     for entry in WalkDir::new(root)
         .follow_links(true)
         .into_iter()
@@ -69,12 +74,19 @@ pub fn scan_folder<P: AsRef<Path>>(dir: P) -> Result<Vec<TrackMetadata>, String>
             .map(|s| s.to_lowercase())
             .unwrap_or_default();
 
-        let is_audio = audio_extensions.contains(&ext.as_str());
-        let is_extra = extra_extensions.contains(&ext.as_str());
-
-        if !is_audio && !is_extra {
-            continue;
+        if audio_extensions.contains(&ext.as_str()) || extra_extensions.contains(&ext.as_str()) {
+            files.push((entry.into_path(), ext));
         }
+    }
+
+    let total = files.len();
+    let mut tracks = Vec::with_capacity(total);
+    on_progress(0, total);
+
+    for (path, ext) in files {
+        let path = path.as_path();
+        let is_audio = audio_extensions.contains(&ext.as_str());
+        let is_extra = !is_audio;
 
         let filename = path
             .file_name()
@@ -152,6 +164,7 @@ pub fn scan_folder<P: AsRef<Path>>(dir: P) -> Result<Vec<TrackMetadata>, String>
             size_bytes,
             blake3_hash,
         });
+        on_progress(tracks.len(), total);
     }
 
     Ok(tracks)
@@ -235,4 +248,25 @@ pub fn update_track_tags(payload: UpdateTagPayload) -> Result<TrackMetadata, Str
         size_bytes,
         blake3_hash: new_hash,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_reports_progress_over_the_files_it_indexes() {
+        let dir = std::env::temp_dir().join(format!("spore-scan-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("album")).unwrap();
+        for name in ["album/a.mp3", "album/cover.jpg", "ignored.zip"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let mut seen = Vec::new();
+        let tracks = scan_folder(&dir, |done, total| seen.push((done, total)));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(seen, [(0, 2), (1, 2), (2, 2)]);
+        let mut found: Vec<_> = tracks.unwrap().into_iter().map(|t| (t.folder, t.filename)).collect();
+        found.sort();
+        assert_eq!(found, [("album".into(), "a.mp3".into()), ("album".into(), "cover.jpg".to_string())]);
+    }
 }

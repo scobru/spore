@@ -21,6 +21,7 @@ nix develop .#e2e -c node e2e/run.mjs --list    # --only a,b · --skip a,b · --
 | radio-dj-mic | DJ talkover with the mock microphone: B sees DJ ON MIC, the music ducks and comes back |
 | lobby-future-station | a #lobby station dated a year ahead stays out of B's "Live radios" |
 | freenet-offline-banner | the node stops: "Freenet is not running" with a working install link and "Check again", also after a restart of the app; the node returns: the banner goes and chat works |
+| scan-other-tab | a folder scan goes on while another tab is open: Shares still says Scanning with a progress bar over the files, can't start a second one, then shows the result |
 
 ## Not covered
 

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, FC } from 'react';
 import { useVirtualRows } from '../lib/useVirtualRows';
 import { Folder, FolderCheck, RefreshCw, HardDrive, Music, Disc, Hash, Globe2, Play, Pencil } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { Track, isAudioTrack } from '../types';
 import { EditTagsModal } from './EditTagsModal';
 
@@ -20,6 +20,7 @@ export const MySharesView: FC<MySharesViewProps> = ({
 }) => {
   const [folderPath, setFolderPath] = useState(() => localStorage.getItem('spore_share_dir') || 'D:\\Music');
   const [isScanning, setIsScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState<[done: number, total: number] | null>(null);
   const [isPublishing, setIsPublishing] = useState(false);
   const [scanMessage, setScanMessage] = useState('');
   const [publishedToFreenet, setPublishedToFreenet] = useState(false);
@@ -29,10 +30,12 @@ export const MySharesView: FC<MySharesViewProps> = ({
   const handleScan = async () => {
     if (!folderPath) return;
     setIsScanning(true);
+    setScanProgress(null);
     setScanMessage('Scanning directory and extracting ID3/FLAC metadata via Rust...');
     try {
       const results = await invoke<Track[]>('scan_music_folder', {
         folderPath,
+        onProgress: new Channel<[number, number]>(setScanProgress),
       });
       onSetShares(results);
       setScanMessage(`Scan finished: ${results.length} audio tracks indexed with BLAKE3 hashes.`);
@@ -119,6 +122,28 @@ export const MySharesView: FC<MySharesViewProps> = ({
         <div className="px-4 py-1.5 bg-emerald-950/40 border-b border-emerald-900/50 text-[11px] text-emerald-400 flex items-center justify-between">
           <span>{scanMessage}</span>
           <button onClick={() => setScanMessage('')} className="text-emerald-600 hover:text-emerald-300">✕</button>
+        </div>
+      )}
+
+      {isScanning && (
+        <div className="px-4 py-2 bg-neutral-900/40 border-b border-neutral-900 flex items-center gap-3 text-[11px] text-neutral-400">
+          <div
+            role="progressbar"
+            aria-label="Scan progress"
+            aria-valuemin={0}
+            // No value yet while the files are being counted.
+            aria-valuenow={scanProgress?.[0]}
+            aria-valuemax={scanProgress?.[1]}
+            className="flex-1 h-1.5 bg-neutral-800 rounded-full overflow-hidden"
+          >
+            <div
+              className={`h-full bg-emerald-500 rounded-full ${scanProgress ? '' : 'opacity-30 animate-pulse'}`}
+              style={{ width: scanProgress ? `${(scanProgress[0] / (scanProgress[1] || 1)) * 100}%` : '100%' }}
+            />
+          </div>
+          <span className="tabular-nums">
+            {scanProgress ? `${scanProgress[0]} / ${scanProgress[1]} files` : 'Counting files...'}
+          </span>
         </div>
       )}
 

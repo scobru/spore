@@ -601,19 +601,19 @@ export function App() {
           />
         )}
 
-        {activeTab === 'shares' && (
+        {/* Always mounted: a folder scan or a catalog publish keeps its progress and result while another tab is open */}
+        <div className={activeTab === 'shares' ? 'flex-1 flex flex-col overflow-hidden' : 'hidden'}>
           <MySharesView
             shares={shares}
             onSetShares={(newShares) => {
               setShares(newShares);
-              if (!currentTrack && newShares.length > 0) {
-                setCurrentTrack(newShares[0]);
-              }
+              // A scan ends long after the click: check the track playing now, not the one from back then.
+              setCurrentTrack((current) => current ?? newShares[0] ?? null);
             }}
             onPlayTrack={handlePlayTrack}
             onPublishCatalog={handlePublishCatalog}
           />
-        )}
+        </div>
 
         {/* Keep both radio views always mounted so switching tabs never interrupts a broadcast or listening */}
         <div className={activeTab === 'radio' ? 'flex-1 flex flex-col overflow-hidden' : 'hidden'}>

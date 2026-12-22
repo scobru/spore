@@ -24,9 +24,22 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| format!("Background task failed: {}", e))?
 }
 
+/// `on_progress` receives `[done, total]` in files, at most every 100 ms: a big library has thousands of them.
 #[tauri::command]
-async fn scan_music_folder(folder_path: String) -> Result<Vec<TrackMetadata>, String> {
-    blocking(move || scan_folder(folder_path)).await
+async fn scan_music_folder(
+    folder_path: String,
+    on_progress: tauri::ipc::Channel<(usize, usize)>,
+) -> Result<Vec<TrackMetadata>, String> {
+    blocking(move || {
+        let mut last: Option<std::time::Instant> = None;
+        scan_folder(folder_path, |done, total| {
+            if done == total || last.is_none_or(|t| t.elapsed().as_millis() >= 100) {
+                last = Some(std::time::Instant::now());
+                let _ = on_progress.send((done, total));
+            }
+        })
+    })
+    .await
 }
 
 #[tauri::command]
