@@ -34,6 +34,12 @@ jobs:
           node-version: 22
           cache: 'npm'
 
+      # tauri-action publishes to the release named after the app version, so it must match the pushed tag.
+      - name: Set app version from tag
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: npm version --no-git-tag-version --allow-same-version "${GITHUB_REF_NAME#v}"
+
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
