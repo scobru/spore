@@ -68,7 +68,7 @@ export const MySharesView: FC<MySharesViewProps> = ({
     try {
       const count = await onPublishCatalog();
       setPublishedToFreenet(true);
-      setScanMessage(`Catalog published on Freenet (${count} tracks). Peers can now search & download your music.`);
+      setScanMessage(`Catalog published on Freenet (${count < shares.length ? `the first ${count} of ${shares.length}` : count} tracks). Peers can now search & download your music.`);
     } catch (err: unknown) {
       setPublishedToFreenet(false);
       setScanMessage(`Freenet publish error: ${err instanceof Error ? err.message : String(err)}`);

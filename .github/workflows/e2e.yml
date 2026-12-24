@@ -60,7 +60,7 @@ jobs:
         timeout-minutes: 30
 
       - name: Unit self-checks
-        run: nix develop .#e2e --command sh -c 'for t in radio-format radio-mixer radio-tuner liner-notes; do npm run -s test:$t || exit 1; done'
+        run: nix develop .#e2e --command sh -c 'for t in retries radio-format radio-mixer radio-tuner liner-notes; do npm run -s test:$t || exit 1; done'
 
       - name: E2E scenarios
         run: nix develop .#e2e --command node e2e/run.mjs
