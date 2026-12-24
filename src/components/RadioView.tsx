@@ -33,6 +33,7 @@ import { lobby } from '../lib/freenetLobby';
 import { announceToHub, DEFAULT_HUB_URL } from '../lib/sporefmHub';
 import { StationHeader } from './StationHeader';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
+import { daemon } from '../lib/daemon';
 import { newAudioContext, startPcmPlayback, usingLibp2p } from '../lib/rtc';
 import { libp2p } from '../lib/libp2p';
 import { META_NOTES_MAX, shortPeer, type RadioMeta } from '../lib/libp2pRadio';
@@ -681,7 +682,7 @@ export const RadioView: FC<RadioViewProps> = ({
 
   // WebKitGTK's getDisplayMedia can't share audio, so on Linux the backend records the default
   // output's monitor (system_audio.rs) and streams PCM here.
-  const nativeSystemAudio = isTauri() && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+  const nativeSystemAudio = isTauri() && !daemon && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
 
   const refreshOutputDevices = async () => {
     try {

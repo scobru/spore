@@ -13,6 +13,8 @@ import { NetworkStatus } from './components/NetworkStatus';
 import { FreenetOfflineBanner } from './components/FreenetOfflineBanner';
 import { ChatView } from './components/ChatView';
 import { useChatAlerts } from './lib/useChatAlerts';
+import { DaemonSettings } from './components/DaemonSettings';
+import { daemon, followTransfers } from './lib/daemon';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
 import { BrowseSharesModal } from './components/BrowseSharesModal';
 import type { RadioBroadcastMixer } from './lib/radioMixer';
@@ -116,7 +118,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!libraryLoaded) return;
+    if (!libraryLoaded || daemon) return; // the daemon keeps its own
     invoke('save_library', { tracks: shares })
       .then(() => localStorage.removeItem(LEGACY_SHARES_KEY))
       .catch((err) => console.error('Failed to save library:', err));
@@ -184,6 +186,7 @@ export function App() {
 
   // Start P2P Seeder/Downloader node on Freenet
   useEffect(() => {
+    if (daemon) return followTransfers(setTransfers); // the daemon is the peer
     const node = new FreenetP2pNode();
     p2pNodeRef.current = node;
 
@@ -241,6 +244,7 @@ export function App() {
   }, [myPeerId, freenetWsUrl]);
 
   const handlePublishCatalog = async (): Promise<number> => {
+    if (daemon) return invoke<number>('daemon_publish');
     const { publishedTracks } = await publishCatalogToFreenet(myPeerId, username, shares, freenetWsUrl);
     return publishedTracks;
   };
@@ -327,6 +331,12 @@ export function App() {
       return;
     }
 
+    if (daemon) {
+      const { peerId, peerUser, track } = res;
+      invoke('daemon_download', { id: transferId, peerId, peerUser, track }).catch((err) => console.error('Download failed to start:', err));
+      return;
+    }
+
     const newItem: TransferItem = {
       id: transferId,
       type: 'download',
@@ -387,6 +397,7 @@ export function App() {
 
   // Manual retry once automatic retries are used up; resumes from what is already on disk.
   const handleRetryTransfer = (id: string) => {
+    if (daemon) return void invoke('daemon_retry', { id }).catch(console.error);
     const target = transfers.find((t) => t.id === id);
     if (!target || target.type !== 'download' || !target.peerId) return;
     setTransfers((prev) =>
@@ -402,6 +413,7 @@ export function App() {
   };
 
   const handleCancelTransfer = (id: string) => {
+    if (daemon) return void invoke('daemon_cancel', { id }).catch(console.error);
     const target = transfers.find((t) => t.id === id);
     if (target && target.type === 'download') {
       p2pNodeRef.current?.cancelDownload(id, target.peerId, downloadDir, relPath(target.track));
@@ -410,6 +422,7 @@ export function App() {
   };
 
   const handleClearCompleted = () => {
+    if (daemon) return void invoke('daemon_clear_finished').catch(console.error);
     setTransfers((prev) => prev.filter((t) => t.status !== 'completed' && t.status !== 'failed'));
   };
 
@@ -533,6 +546,7 @@ export function App() {
             <input
               type="text"
               value={username}
+              readOnly={daemon !== null}
               onChange={(e) => {
                 setUsername(e.target.value);
                 setStoredUsername(e.target.value);
@@ -548,7 +562,7 @@ export function App() {
 
       {/* Main Tab Viewport */}
       <main className="flex-1 overflow-y-auto relative flex flex-col">
-        {activeTab === 'settings' && <SettingsView />}
+        {activeTab === 'settings' && (daemon ? <DaemonSettings daemon={daemon} onSetShares={setShares} /> : <SettingsView />)}
 
         {activeTab === 'chat' && (
           <ChatView
