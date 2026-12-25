@@ -1,5 +1,7 @@
 mod contract_pointer;
 mod daemon;
+#[cfg(target_os = "linux")]
+mod media;
 mod notes;
 mod rtc;
 mod rtc_node;
@@ -195,22 +197,6 @@ fn configure_webkitgtk_media(webview: tauri::webview::PlatformWebview) {
     view.reload();
 }
 
-/// WebKitGTK only hands media URLs with allow-listed schemes to GStreamer (blob, data, file, http(s),
-/// mediasourceblob, mediastream); local tracks play from Tauri's `asset://`, which it refuses as
-/// "source not supported". WEBKIT_GST_ALLOWED_URI_PROTOCOLS extends that list; the web process
-/// inherits it, so it has to be set before the webview starts.
-#[cfg(target_os = "linux")]
-fn allow_asset_media() {
-    const VAR: &str = "WEBKIT_GST_ALLOWED_URI_PROTOCOLS";
-    let current = std::env::var(VAR).unwrap_or_default();
-    if current.split(',').any(|p| p.trim().eq_ignore_ascii_case("asset")) {
-        return;
-    }
-    let value = if current.trim().is_empty() { "asset".to_owned() } else { format!("{current},asset") };
-    // SAFETY: called first thing in run(), before any other thread exists.
-    unsafe { std::env::set_var(VAR, value) };
-}
-
 /// The app's config and embedded frontend. One place: each use of the macro embeds the frontend again.
 fn context() -> tauri::Context {
     tauri::generate_context!()
@@ -242,8 +228,6 @@ pub fn run_daemon(args: impl Iterator<Item = String>) -> i32 {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    #[cfg(target_os = "linux")]
-    allow_asset_media();
     start_logging();
 
     let builder = tauri::Builder::default();
@@ -256,6 +240,14 @@ pub fn run() {
             let _ = window.set_focus();
         }
     }));
+    #[cfg(target_os = "linux")]
+    let builder = match media::plugin() {
+        Ok(plugin) => builder.plugin(plugin),
+        Err(e) => {
+            eprintln!("[spore] local tracks won't play, their server didn't start: {e}");
+            builder
+        }
+    };
     builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())

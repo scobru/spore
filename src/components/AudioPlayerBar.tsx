@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, FC } from 'react';
 import { Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, Disc3 } from 'lucide-react';
-import { convertFileSrc } from '@tauri-apps/api/core';
 import { Track } from '../types';
 import { RadioBroadcastMixer } from '../lib/radioMixer';
+import { trackUrl } from '../lib/trackUrl';
 
 interface AudioPlayerBarProps {
   currentTrack: Track | null;
@@ -44,8 +44,8 @@ export const AudioPlayerBar: FC<AudioPlayerBarProps> = ({
 
     if (currentTrack?.path) {
       try {
-        const audioSrc = convertFileSrc(currentTrack.path);
-        console.log('[Spore Audio] Loading track:', currentTrack.title, 'Source:', audioSrc);
+        const audioSrc = trackUrl(currentTrack.path);
+        console.log('[Spore Audio] Loading track:', currentTrack.title);
         audio.src = audioSrc;
         audio.volume = Math.max(0, Math.min(1, (isMuted ? 0 : volume / 100) * localDuckFactor));
 
@@ -56,7 +56,7 @@ export const AudioPlayerBar: FC<AudioPlayerBarProps> = ({
             .catch((err) => console.error('[Spore Audio] Playback failed:', err));
         }
       } catch (err) {
-        console.error('[Spore Audio] convertFileSrc failed:', err);
+        console.error('[Spore Audio] Loading failed:', err);
       }
     } else {
       audio.pause();
@@ -102,7 +102,7 @@ export const AudioPlayerBar: FC<AudioPlayerBarProps> = ({
     const audio = broadcastAudioRef.current;
     if (!audio || !onBroadcastStreamReady) return;
     if (currentTrack?.path) {
-      audio.src = convertFileSrc(currentTrack.path);
+      audio.src = trackUrl(currentTrack.path);
       audio.load();
       if (isPlaying) audio.play().catch(() => {});
     } else {
@@ -181,7 +181,7 @@ export const AudioPlayerBar: FC<AudioPlayerBarProps> = ({
           // The event itself carries nothing useful; the element's MediaError says what failed.
           const err = audioRef.current?.error;
           console.error(
-            `[Spore Audio] playback error: code ${err?.code} (${['', 'aborted', 'network', 'decode', 'source not supported'][err?.code ?? 0]}) ${err?.message ?? ''} src=${audioRef.current?.currentSrc}`
+            `[Spore Audio] playback error: code ${err?.code} (${['', 'aborted', 'network', 'decode', 'source not supported'][err?.code ?? 0]}) ${err?.message ?? ''} ${currentTrack?.path ?? ''}`
           );
         }}
         onTimeUpdate={() => {
@@ -200,7 +200,7 @@ export const AudioPlayerBar: FC<AudioPlayerBarProps> = ({
           else onTogglePlay();
         }}
       />
-      {/* crossOrigin: asset.localhost is another origin, and without CORS Web Audio reads it as silence.
+      {/* crossOrigin: the file comes from another origin, and without CORS Web Audio reads it as silence.
           Not muted: a muted element feeds its MediaElementSource zeros; it's inaudible anyway, since its
           source goes only to the MediaStream destination. */}
       {onBroadcastStreamReady && <audio ref={broadcastAudioRef} crossOrigin="anonymous" preload="auto" />}

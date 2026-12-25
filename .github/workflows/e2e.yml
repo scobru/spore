@@ -86,3 +86,69 @@ jobs:
           if-no-files-found: warn
           # .e2e/ is a dot directory, which upload-artifact skips by default.
           include-hidden-files: true
+
+  # The AppImage carries its own WebKit and GStreamer, which the Nix build above never touches: build it as
+  # release.yml does, then play a track with it on a newer Ubuntu that has no GStreamer plugins of its own.
+  appimage-build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+      - name: Install Linux system dependencies
+        run: scripts/install-linux-build-deps.sh
+      # Debug, so the e2e harness can drive it through WebKit's inspector.
+      - name: Build the AppImage
+        run: npm ci && npx tauri build --debug --bundles appimage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage-debug
+          path: src-tauri/target/debug/bundle/appimage/*.AppImage
+          retention-days: 3
+          if-no-files-found: error
+
+  appimage-playback:
+    needs: appimage-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: appimage-debug
+          path: appimage
+      # The harness's tools, and the libraries every AppImage expects from a desktop.
+      - name: Install the harness's tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xdotool pulseaudio pulseaudio-utils imagemagick libegl1 libgl1 libgbm1 fonts-dejavu-core
+      - name: Play a track with the AppImage
+        run: |
+          chmod +x appimage/*.AppImage
+          SPORE_E2E_APP=$(echo "$PWD"/appimage/*.AppImage) node e2e/run.mjs --only local-playback
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1" # no FUSE on the runner
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upload the run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-appimage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .e2e/runs/**/*.log
+            .e2e/runs/**/shots/
+          retention-days: 14
+          include-hidden-files: true

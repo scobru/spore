@@ -121,7 +121,7 @@ Loading and playing local media files (`D:\Music\song.mp3`) in a browser sandbox
 
 ### 3.1 The Asset Protocol Pipeline
 To stream audio directly without loading entire multi-megabyte files into memory or converting them to Base64, Spore uses Tauri's **Asset Protocol**:
-1. When a user clicks **Play**, the frontend converts the local path using `convertFileSrc(track.path)`:
+1. When a user clicks **Play**, the frontend converts the local path using `convertFileSrc(track.path)` (macOS and Windows; for Linux see 3.2):
    ```typescript
    import { convertFileSrc } from '@tauri-apps/api/core';
    const assetUrl = convertFileSrc(track.path);
@@ -138,6 +138,11 @@ To stream audio directly without loading entire multi-megabyte files into memory
    }
    ```
 4. Tauri streams the audio stream with standard HTTP Range requests (`206 Partial Content`), allowing smooth scrubbing and instant seeking across tracks.
+
+### 3.2 Linux: A Loopback Server
+On Linux, WebKitGTK hands media URLs to GStreamer, which can't open `asset://`. There `trackUrl()` (`src/lib/trackUrl.ts`) returns `http://127.0.0.1:<port>/<secret>?path=…` instead: a small HTTP server inside the app (`src-tauri/src/media.rs`), with Range support. The secret is new at every start and known only to Spore's page, so other programs and websites can't read files through it.
+
+The AppImage also carries GStreamer's plugins (`bundleMediaFramework` in `tauri.conf.json`): the GStreamer it bundles can't load those of the user's system.
 
 ---
 
