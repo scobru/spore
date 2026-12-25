@@ -56,6 +56,9 @@
     "linux": {
       "deb": {
         "depends": ["libwebkit2gtk-4.1-0", "libasound2", "libpulse0", "libssl3"]
+      },
+      "appimage": {
+        "bundleMediaFramework": true
       }
     },
     "macOS": {

@@ -326,11 +326,12 @@ async function startInstance({ name, run, app, rtcNode, alsaConf, shimDir, scree
     inst.ui = pageHelpers(page, realClick);
     await page.waitFor(`document.readyState === 'complete' && !!document.querySelector('#root')?.children.length`, { timeoutMs: 60_000, what: `${name}'s app to render` });
   };
-  // The main window, by its title: the pid also owns tooltip and popup windows, which come and go (a click
-  // relative to a tooltip lands somewhere else entirely).
+  // The main window, by its title: the app also owns tooltip and popup windows, which come and go (a click relative
+  // to a tooltip lands somewhere else entirely). Not by pid: an AppImage's app is a child of the one we started. The
+  // display is this instance's own.
   const x11 = { ...process.env, DISPLAY: `:${xvfb.display}` };
   const mainWindow = () => {
-    const r = spawnSync("xdotool", ["search", "--pid", String(child.pid), "--name", "Sovereign P2P"], { env: x11, encoding: "utf8" });
+    const r = spawnSync("xdotool", ["search", "--name", "Sovereign P2P"], { env: x11, encoding: "utf8" });
     const id = r.stdout.trim().split(/\s+/).filter(Boolean)[0];
     if (!id) throw new HarnessError(`${name}: no Spore main window on :${xvfb.display}`);
     const geo = spawnSync("xdotool", ["getwindowgeometry", "--shell", id], { env: x11, encoding: "utf8" }).stdout;
@@ -350,6 +351,21 @@ async function startInstance({ name, run, app, rtcNode, alsaConf, shimDir, scree
     pulse: pulse.server,
     /** Plays a WAV file into the instance's mock microphone (PulseAudio source "E2E-Microphone"). */
     playIntoMic: (file) => spawn("paplay", ["--device", "e2e_mic_feed", file], { env: { ...process.env, PULSE_SERVER: pulse.server }, stdio: "ignore" }),
+    /** What the instance plays to its speakers for `ms`: `{ rms, hz }`, `hz` counted from zero crossings (a pure tone's pitch). */
+    speakers: (ms = 1000) => {
+      const rate = 48_000;
+      const args = ["--device=e2e_speakers.monitor", "--raw", "--format=s16le", `--rate=${rate}`, "--channels=1"];
+      const r = spawnSync("parec", args, { env: { ...process.env, PULSE_SERVER: pulse.server }, timeout: ms + 500, maxBuffer: 1 << 26 });
+      const pcm = new Int16Array(r.stdout.buffer, r.stdout.byteOffset, r.stdout.length >> 1).slice(-Math.round((rate * ms) / 1000));
+      if (!pcm.length) return { rms: 0, hz: 0 };
+      let sum = 0;
+      let rises = 0;
+      for (let i = 0; i < pcm.length; i++) {
+        sum += (pcm[i] / 32_768) ** 2;
+        if (i && pcm[i - 1] < 0 && pcm[i] >= 0) rises++;
+      }
+      return { rms: Math.sqrt(sum / pcm.length), hz: Math.round((rises * rate) / pcm.length) };
+    },
     dataDir: d("data", APP_ID),
     downloads: d("downloads"),
     music: d("music"),
