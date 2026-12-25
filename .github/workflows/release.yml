@@ -76,6 +76,8 @@ jobs:
             args: ''
 
     runs-on: ${{ matrix.platform }}
+    # A hung job would hold up every later release for GitHub's default of 6 hours.
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -108,6 +110,7 @@ jobs:
 
       - name: Install Linux system dependencies
         if: matrix.platform == 'ubuntu-22.04'
+        timeout-minutes: 15
         run: scripts/install-linux-build-deps.sh
 
       - name: Install frontend dependencies
@@ -153,10 +156,18 @@ jobs:
 
       - name: Publish the release
         run: |
+          # A tag pushed during the build, or before a late re-run, already covers this version: don't publish below it.
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            newest=$(git ls-remote --tags --refs "https://github.com/$GH_REPO" | sed 's|.*refs/tags/||' |
+              grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+            if [ "$(printf '%s\n' "$newest" "$TAG" | sort -V | tail -n 1)" = "$newest" ]; then
+              echo "::notice::$newest is already out, not publishing $TAG."
+              exit 0
+            fi
+          fi
           mapfile -t files < <(find dist -type f)
-          # A release made by hand on GitHub pushes its tag too: add the installers to it. An automatic run must not:
-          # if it is re-run late, a newer commit may have taken its version, and create then fails.
-          if [ "$GITHUB_REF_TYPE" = tag ] && gh release view "$TAG" > /dev/null 2>&1; then
+          # A release made by hand on GitHub pushes its tag too: add the installers to it.
+          if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "${files[@]}" --clobber
           else
             gh release create "$TAG" "${files[@]}" --target "$SHA" --title "Spore $TAG" --generate-notes --notes "🍄 Sovereign P2P Music & Library Client for Freenet.
