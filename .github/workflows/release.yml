@@ -76,6 +76,8 @@ jobs:
             args: ''
 
     runs-on: ${{ matrix.platform }}
+    # A hung job would hold up every later release for GitHub's default of 6 hours.
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -108,6 +110,7 @@ jobs:
 
       - name: Install Linux system dependencies
         if: matrix.platform == 'ubuntu-22.04'
+        timeout-minutes: 15
         run: scripts/install-linux-build-deps.sh
 
       - name: Install frontend dependencies
