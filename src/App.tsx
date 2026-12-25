@@ -330,7 +330,7 @@ export function App() {
     const newItem: TransferItem = {
       id: transferId,
       type: 'download',
-      status: 'transferring',
+      status: 'queued',
       progressPercent: 0,
       speedBps: 0,
       transferredBytes: 0,
