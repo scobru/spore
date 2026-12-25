@@ -1,0 +1,23 @@
+# Config of `spore --daemon`. Read on start; adding or removing a folder in the web UI edits `folders` here.
+# Relative paths are from this file's folder.
+
+username = "my-box"
+
+# Shared with everything below them. Same rule as the app: music and release extras only.
+folders = [
+  # "/srv/music",
+]
+
+# rescan_minutes = 60              # looks for new, changed and removed files; 0: only on start
+# download_dir = "/srv/downloads"  # default: <data_dir>/downloads
+# data_dir = "/var/lib/spore"      # peer id, scanned library; default: Spore's data folder + /daemon
+# freenet_url = "ws://127.0.0.1:7509/v1/contract/command"
+
+# Also reach peers over libp2p (the app's experimental backend; downloads rtc-node). Off: WebRTC only.
+# libp2p = true
+# relays = []                      # multiaddrs ending in /p2p/<id>; empty: rtc-node's own list
+
+# The web UI: Spore in a browser. Only served with a password (8 characters or more).
+# It's plain HTTP: keep it on loopback and use an SSH tunnel, or put a TLS proxy in front.
+# web_password = "change me please"
+# web_listen = "127.0.0.1:7720"

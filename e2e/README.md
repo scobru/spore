@@ -23,10 +23,13 @@ nix develop .#e2e -c node e2e/run.mjs --list    # --only a,b · --skip a,b · --
 | freenet-offline-banner | the node stops: "Freenet is not running" with a working install link and "Check again", also after a restart of the app; the node returns: the banner goes and chat works |
 | scan-other-tab | a folder scan goes on while another tab is open: Shares still says Scanning with a progress bar over the files, can't start a second one, then shows the result |
 | large-library | A shares over 2000 files: B sees all of them and downloads a folder of 40, queued a few at a time |
+| daemon | `spore --daemon` with no display: B finds its tracks and downloads one over WebRTC and one over libp2p; its web API refuses a wrong password and other origins, and downloads B's track onto the daemon's disk |
 
 ## Not covered
 
-- Radio and transfers over WebRTC (backends "auto", "webview", "rust"): their scenarios use libp2p.
+- Radio and transfers over WebRTC (backends "auto", "webview", "rust"): their scenarios use libp2p, except the
+  daemon's, which downloads with "rust".
+- The daemon's web UI in a browser: the scenario calls its HTTP API as the page does, but doesn't click through it.
 - Radio sources other than the playlist: Mic / Line-In, System Audio (the per-instance PulseAudio would make it
   testable), Stream URL (needs a local HTTP stream).
 

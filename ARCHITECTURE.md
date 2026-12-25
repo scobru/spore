@@ -160,6 +160,11 @@ Spore separates **Catalog Discovery** from **Data Transfer** to maintain high sp
 - **Client (`lobby` in `src/lib/freenetLobby.ts`)**: Shared singleton; subscribes on first use, polls every 10s, reconnects on drop. The Chat tab shows messages and live stations (`ts` < 2 min); RadioView's "List in #lobby" re-publishes the `spore:radio:` link every 30s while broadcasting.
 - **No authentication**: anyone can post under any nick; treat it like an open IRC channel.
 
+### 4.5 Daemon (`spore --daemon`, `src-tauri/src/daemon/`)
+In the app the peer lives in the webview. The daemon has none, so it is a second implementation of the same protocol: **a change to the directory, signalling, catalog or transfer messages in `src/lib/freenetP2p.ts` / `libp2p.ts` needs the same change in `daemon/p2p.rs`** (e2e scenario `daemon` runs one against the other).
+- `mod.rs`: the TOML config, scans (unchanged files by size and mtime keep their hash), the publish loop. `freenet.rs`: the Freenet client. `p2p.rs`: directory, signalling, uploads and downloads, over WebRTC (`rtc.rs`) and optionally libp2p. `node.rs`: the client for rtc-node's local API, from [freeseek](https://github.com/scobru/freeseek), as is the idea of the daemon.
+- `web.rs` serves the app's own frontend, embedded in the binary. `src/lib/daemon.ts` stands in for Tauri's IPC there: commands go to `/api/invoke/<command>`, transfers come over SSE, local files from `/api/file`, and the page's Freenet client (search, chat, radio) through a WebSocket relay to the node. The page isn't a peer of its own: it shows and drives the daemon's.
+
 ---
 
 ## 5. Security Model
@@ -173,6 +178,8 @@ Spore separates **Catalog Discovery** from **Data Transfer** to maintain high sp
    The scanner in `scanner.rs` strictly performs read operations (`File::open`) during directory inspection. It never modifies, renames, or writes to shared source files.
 3. **End-to-End Cryptography:**
    Transfers negotiated via Freehole use **AES-256-GCM** authenticated encryption with ephemeral keys.
+4. **Daemon web UI:**
+   Off without a `web_password`, on loopback by default, plain HTTP. The session is an `HttpOnly`, `SameSite=Strict` cookie, requests from other origins are refused, and wrong passwords are checked one at a time, one per second. A logged-in user can share, and so read, whatever the daemon's user can: treat the password like a login to that account.
 
 ---
 

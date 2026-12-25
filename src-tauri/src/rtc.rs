@@ -330,6 +330,14 @@ pub async fn rtc_new_peer(
     ice_servers: Vec<String>,
     to_js: Channel<InvokeResponseBody>,
 ) -> Result<u32, String> {
+    new_peer(&state, ice_servers, to_js).await
+}
+
+pub(crate) async fn new_peer(
+    state: &RtcState,
+    ice_servers: Vec<String>,
+    to_js: Channel<InvokeResponseBody>,
+) -> Result<u32, String> {
     let id = state.next_peer.fetch_add(1, Ordering::Relaxed);
     debug!("peer {id}: new, ICE servers {ice_servers:?}");
     let (gathered, _) = watch::channel(false);
@@ -380,6 +388,15 @@ pub async fn rtc_create_data_channel(
     label: String,
     ordered: bool,
 ) -> Result<u16, String> {
+    create_data_channel(&state, peer, label, ordered).await
+}
+
+pub(crate) async fn create_data_channel(
+    state: &RtcState,
+    peer: u32,
+    label: String,
+    ordered: bool,
+) -> Result<u16, String> {
     let peer = state.peer(peer).await?;
     let init = RTCDataChannelInit { ordered, ..Default::default() };
     let dc = peer.pc.create_data_channel(&label, Some(init)).await.map_err(err)?;
@@ -403,6 +420,10 @@ async fn finish_local_description(peer: &Peer, desc: RTCSessionDescription) -> R
 
 #[tauri::command]
 pub async fn rtc_create_offer(state: tauri::State<'_, RtcState>, peer: u32) -> Result<RTCSessionDescription, String> {
+    create_offer(&state, peer).await
+}
+
+pub(crate) async fn create_offer(state: &RtcState, peer: u32) -> Result<RTCSessionDescription, String> {
     let peer = state.peer(peer).await?;
     let offer = peer.pc.create_offer(None).await.map_err(err)?;
     finish_local_description(&peer, offer).await
@@ -410,6 +431,10 @@ pub async fn rtc_create_offer(state: tauri::State<'_, RtcState>, peer: u32) -> R
 
 #[tauri::command]
 pub async fn rtc_create_answer(state: tauri::State<'_, RtcState>, peer: u32) -> Result<RTCSessionDescription, String> {
+    create_answer(&state, peer).await
+}
+
+pub(crate) async fn create_answer(state: &RtcState, peer: u32) -> Result<RTCSessionDescription, String> {
     let peer = state.peer(peer).await?;
     let answer = peer.pc.create_answer(None).await.map_err(err)?;
     finish_local_description(&peer, answer).await
@@ -418,6 +443,14 @@ pub async fn rtc_create_answer(state: tauri::State<'_, RtcState>, peer: u32) -> 
 #[tauri::command]
 pub async fn rtc_set_remote_description(
     state: tauri::State<'_, RtcState>,
+    peer: u32,
+    desc: RTCSessionDescription,
+) -> Result<(), String> {
+    set_remote_description(&state, peer, desc).await
+}
+
+pub(crate) async fn set_remote_description(
+    state: &RtcState,
     peer: u32,
     desc: RTCSessionDescription,
 ) -> Result<(), String> {
@@ -452,7 +485,7 @@ pub async fn rtc_send(state: tauri::State<'_, RtcState>, request: Request<'_>) -
     send_message(&state, peer_id, channel, is_text, bytes).await
 }
 
-async fn send_message(state: &RtcState, peer_id: u32, channel: u16, is_text: bool, bytes: &[u8]) -> Result<(), String> {
+pub(crate) async fn send_message(state: &RtcState, peer_id: u32, channel: u16, is_text: bool, bytes: &[u8]) -> Result<(), String> {
     let peer = state.peer(peer_id).await?;
     let dc = peer
         .shared
@@ -485,6 +518,10 @@ pub async fn rtc_close_channel(state: tauri::State<'_, RtcState>, peer: u32, cha
 
 #[tauri::command]
 pub async fn rtc_close_peer(state: tauri::State<'_, RtcState>, peer: u32) -> Result<(), String> {
+    close_peer(&state, peer).await
+}
+
+pub(crate) async fn close_peer(state: &RtcState, peer: u32) -> Result<(), String> {
     let Some(peer) = state.peers.lock().await.remove(&peer) else {
         return Ok(()); // already closed
     };

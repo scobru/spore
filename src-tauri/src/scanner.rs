@@ -46,9 +46,11 @@ pub fn hash_file_blake3<P: AsRef<Path>>(path: P) -> Result<String, String> {
 }
 
 /// Scans a directory recursively for audio files and release extras. Calls `on_progress(done, total)`, in files,
-/// once they are counted and after each one.
+/// once they are counted and after each one. `known` may return a file's metadata from an earlier scan, which saves
+/// reading and hashing it again.
 pub fn scan_folder<P: AsRef<Path>>(
     dir: P,
+    mut known: impl FnMut(&Path, &std::fs::Metadata) -> Option<TrackMetadata>,
     mut on_progress: impl FnMut(usize, usize),
 ) -> Result<Vec<TrackMetadata>, String> {
     let audio_extensions = ["mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "aiff"];
@@ -101,6 +103,11 @@ pub fn scan_folder<P: AsRef<Path>>(
             .unwrap_or_default();
 
         let metadata = path.metadata().ok();
+        if let Some(track) = metadata.as_ref().and_then(|m| known(path, m)) {
+            tracks.push(TrackMetadata { folder, ..track });
+            on_progress(tracks.len(), total);
+            continue;
+        }
         let size_bytes = metadata.map(|m| m.len()).unwrap_or(0);
 
         let parent_folder = path
@@ -262,7 +269,7 @@ mod tests {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
         let mut seen = Vec::new();
-        let tracks = scan_folder(&dir, |done, total| seen.push((done, total)));
+        let tracks = scan_folder(&dir, |_, _| None, |done, total| seen.push((done, total)));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(seen, [(0, 2), (1, 2), (2, 2)]);
         let mut found: Vec<_> = tracks.unwrap().into_iter().map(|t| (t.folder, t.filename)).collect();

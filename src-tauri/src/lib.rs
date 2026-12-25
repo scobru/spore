@@ -1,4 +1,5 @@
 mod contract_pointer;
+mod daemon;
 mod notes;
 mod rtc;
 mod rtc_node;
@@ -32,7 +33,7 @@ async fn scan_music_folder(
 ) -> Result<Vec<TrackMetadata>, String> {
     blocking(move || {
         let mut last: Option<std::time::Instant> = None;
-        scan_folder(folder_path, |done, total| {
+        scan_folder(folder_path, |_, _| None, |done, total| {
             if done == total || last.is_none_or(|t| t.elapsed().as_millis() >= 100) {
                 last = Some(std::time::Instant::now());
                 let _ = on_progress.send((done, total));
@@ -210,11 +211,12 @@ fn allow_asset_media() {
     unsafe { std::env::set_var(VAR, value) };
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    #[cfg(target_os = "linux")]
-    allow_asset_media();
+/// The app's config and embedded frontend. One place: each use of the macro embeds the frontend again.
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
 
+fn start_logging() {
     // webrtc-rs logs through `tracing`; RUST_LOG overrides the default. It's held to errors by
     // default: it warns on every early ICE packet, which is routine.
     tracing_subscriber::fmt()
@@ -224,6 +226,25 @@ pub fn run() {
         )
         .with_writer(std::io::stderr)
         .init();
+}
+
+/// `spore --daemon [--config <file.toml>]`: no window and no display needed. Returns the exit code.
+pub fn run_daemon(args: impl Iterator<Item = String>) -> i32 {
+    start_logging();
+    match daemon::run(args) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    #[cfg(target_os = "linux")]
+    allow_asset_media();
+    start_logging();
 
     let builder = tauri::Builder::default();
     // A second launch (Radica's "Tune In on Spore" opening a spore:radio: link) hands its URL to the
@@ -302,7 +323,7 @@ pub fn run() {
             system_audio::system_audio_stop,
             contract_pointer::verify_contract_pointer
         ])
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {

@@ -28,7 +28,7 @@ lofty = "0.21"
 webrtc = "0.21"
 async-trait = "0.1.92"
 bytes = "1.12.2"
-tokio = { version = "1", features = ["sync", "time", "process", "net", "io-util"] }
+tokio = { version = "1", features = ["sync", "time", "process", "net", "io-util", "macros", "signal"] }
 rtc = "0.21"
 opus = "0.4"
 ed25519-dalek = "2"
@@ -38,6 +38,15 @@ reqwest = { version = "0.13", features = ["json"] }
 sha2 = "0.10"
 getrandom = "0.3"
 tauri-plugin-deep-link = "2"
+# `spore --daemon`: its config, Freenet and rtc-node clients, and the web UI's server.
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+dirs = "7"
+freenet-stdlib = { version = "0.12", features = ["net"] }
+futures-util = "0.3"
+tokio-tungstenite = "0.27"
+toml_edit = { version = "0.25", features = ["serde"] }
+tower-http = { version = "0.6", features = ["fs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Same crate wry uses; needed to switch on WebRTC, which WebKitGTK ships disabled.
