@@ -37,6 +37,17 @@ const REQUEST_TIMEOUT_MS = 25_000;
 const CHUNK_SIZE = 32 * 1024; // 32 KB per WebRTC DataChannel message
 const MAX_BUFFERED_AMOUNT = 512 * 1024; // 512 KB backpressure cap
 
+/** Tracks per catalog contract: the P2P contract's MAX_TRACKS. */
+const CATALOG_PAGE_TRACKS = 2000;
+/** Most pages a peer publishes, and we read from a peer. */
+const CATALOG_MAX_PAGES = 50;
+/** Tracks a peer can publish: a larger library is cut to this. */
+export const MAX_PUBLISHED_TRACKS = CATALOG_PAGE_TRACKS * CATALOG_MAX_PAGES;
+
+/** The contract room of one catalog page. The first is the only one Spore up to 0.6.4 knows. */
+const catalogRoom = (peerId: string, page: number): string =>
+  page === 0 ? `spore-catalog:${peerId}` : `spore-catalog:${peerId}:${page}`;
+
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
 };
@@ -81,7 +92,7 @@ function entryHint(entry: Libp2pInfo): string | undefined {
 }
 
 function peerEntry(peerId: string, username: string, shares: Track[], ts: number): PeerInfo {
-  const capped = shares.slice(0, 2000);
+  const capped = shares.slice(0, MAX_PUBLISHED_TRACKS);
   return {
     peer_id: peerId,
     username,
@@ -372,7 +383,7 @@ export async function publishCatalogToFreenet(
   const api = await openFreenetSocket(wsUrl);
   try {
     const ts = Date.now();
-    const capped = shares.slice(0, 2000);
+    const capped = shares.slice(0, MAX_PUBLISHED_TRACKS);
     const catalogTracks: CatalogTrack[] = capped.map((t) => ({
       filename: relPath(t),
       title: t.title,
@@ -388,14 +399,11 @@ export async function publishCatalogToFreenet(
       blake3_hash: t.blake3_hash,
     }));
 
-    await putOrUpdate(api, `spore-catalog:${peerId}`, {
-      catalog: {
-        peer_id: peerId,
-        username,
-        ts,
-        tracks: catalogTracks,
-      },
-    });
+    // Last page first: if one fails, the first page still has its old `ts`, and readers keep the old catalog.
+    for (let page = Math.max(Math.ceil(catalogTracks.length / CATALOG_PAGE_TRACKS), 1) - 1; page >= 0; page--) {
+      const tracks = catalogTracks.slice(page * CATALOG_PAGE_TRACKS, (page + 1) * CATALOG_PAGE_TRACKS);
+      await putOrUpdate(api, catalogRoom(peerId, page), { catalog: { peer_id: peerId, username, ts, tracks } });
+    }
 
     await putOrUpdate(api, DIRECTORY_ROOM_ID, { peers: { [peerId]: peerEntry(peerId, username, shares, ts) } });
 
@@ -403,6 +411,22 @@ export async function publishCatalogToFreenet(
   } finally {
     closeApi(api);
   }
+}
+
+/** A peer's whole catalog: its pages up to the first that isn't full. */
+async function fetchCatalog(api: FreenetWsApi, peerId: string): Promise<CatalogTrack[]> {
+  const tracks: CatalogTrack[] = [];
+  let ts = 0;
+  for (let page = 0; page < CATALOG_MAX_PAGES; page++) {
+    const { key } = await p2pContractKey(catalogRoom(peerId, page));
+    const catalog = (await getOrNull(api, key))?.catalog;
+    // A page older than the first is left from when the library was larger.
+    if (!catalog || catalog.ts < ts) break;
+    if (page === 0) ts = catalog.ts;
+    for (const track of catalog.tracks) tracks.push(track);
+    if (catalog.tracks.length < CATALOG_PAGE_TRACKS) break;
+  }
+  return tracks;
 }
 
 export async function fetchNetworkCatalogs(
@@ -421,9 +445,7 @@ export async function fetchNetworkCatalogs(
     const results: SearchResult[] = [];
     for (const peer of peers) {
       if (peer.peer_id === myPeerId) continue;
-      const { key: catKey } = await p2pContractKey(`spore-catalog:${peer.peer_id}`);
-      const catState = await getOrNull(api, catKey);
-      const tracks = catState?.catalog?.tracks || [];
+      const tracks = await fetchCatalog(api, peer.peer_id);
       tracks.forEach((ct, i) => {
         const cut = ct.filename.lastIndexOf('/');
         results.push({
@@ -514,6 +536,8 @@ export interface DownloadCallbacks {
 }
 
 export const MAX_DOWNLOAD_RETRIES = 3;
+/** Downloads running at once from one peer; the rest wait, so a folder of thousands doesn't start all together. */
+export const MAX_DOWNLOADS_PER_PEER = 3;
 const retryDelayMs = (attempt: number) => 2000 * 2 ** (attempt - 1); // 2s, 4s, 8s
 
 export interface UploadEventCallbacks {
@@ -527,6 +551,8 @@ interface ActiveDownload {
   transferId: string;
   targetPeerId: string;
   track: Track;
+  /** Has one of its peer's download slots; false while it waits for one. */
+  started: boolean;
   attempt: number;
   retryTimer?: ReturnType<typeof setTimeout>;
   destDir: string;
@@ -787,7 +813,7 @@ export class FreenetP2pNode {
       this.peerChannels.delete(remotePeerId);
       // Without this, a peer dropping mid-transfer leaves its downloads "transferring" forever.
       for (const dl of this.activeDownloads.values()) {
-        if (dl.targetPeerId === remotePeerId) this.failDownload(dl.transferId, "Peer connection closed");
+        if (dl.started && dl.targetPeerId === remotePeerId) this.failDownload(dl.transferId, "Peer connection closed");
       }
     };
 
@@ -837,7 +863,7 @@ export class FreenetP2pNode {
           filename: relPath(dl.track),
           expectedBlake3: dl.track.blake3_hash,
         });
-        this.activeDownloads.delete(msg.transferId);
+        this.endDownload(dl);
         dl.callbacks.onComplete(finalPath);
       } catch (err) {
         // Hash mismatch or missing .part: the partial data can't be trusted, start over.
@@ -1031,7 +1057,7 @@ export class FreenetP2pNode {
   }
 
   /**
-   * Starts (or, with `resumeFrom`, resumes) a download. Failed attempts are retried automatically,
+   * Starts (or, with `resumeFrom`, resumes) a download once its peer has a free slot. Failed attempts are retried automatically,
    * resuming from the bytes already written to the .part file.
    */
   async startDownload(
@@ -1046,6 +1072,7 @@ export class FreenetP2pNode {
       transferId,
       targetPeerId,
       track,
+      started: false,
       attempt: 0,
       destDir,
       receivedBytes: resumeFrom,
@@ -1057,7 +1084,31 @@ export class FreenetP2pNode {
       callbacks,
     };
     this.activeDownloads.set(transferId, dl);
-    await this.requestFile(dl);
+    await this.startWaiting(targetPeerId);
+  }
+
+  /** Requests the peer's waiting downloads, oldest first, while it has free slots. */
+  private async startWaiting(peerId: string): Promise<void> {
+    const waiting: ActiveDownload[] = [];
+    let free = MAX_DOWNLOADS_PER_PEER;
+    for (const dl of this.activeDownloads.values()) {
+      if (dl.targetPeerId !== peerId) continue;
+      if (dl.started) free--;
+      else waiting.push(dl);
+      if (free <= 0) return;
+    }
+    await Promise.all(
+      waiting.slice(0, free).map((dl) => {
+        dl.started = true;
+        return this.requestFile(dl);
+      })
+    );
+  }
+
+  /** The download is over (done, failed or cancelled): its slot goes to the next one. */
+  private endDownload(dl: ActiveDownload): void {
+    this.activeDownloads.delete(dl.transferId);
+    void this.startWaiting(dl.targetPeerId);
   }
 
   private async requestFile(dl: ActiveDownload): Promise<void> {
@@ -1088,7 +1139,7 @@ export class FreenetP2pNode {
     if (!dl || dl.cancelled || dl.retryTimer) return;
 
     if (opts.fatal || dl.attempt >= MAX_DOWNLOAD_RETRIES) {
-      this.activeDownloads.delete(transferId);
+      this.endDownload(dl);
       dl.callbacks.onError(dl.attempt > 0 ? `${err} (after ${dl.attempt} retries)` : err);
       return;
     }
@@ -1118,7 +1169,7 @@ export class FreenetP2pNode {
     if (dl) {
       dl.cancelled = true;
       clearTimeout(dl.retryTimer);
-      this.activeDownloads.delete(transferId);
+      this.endDownload(dl);
     }
     if (targetPeerId) {
       const ch = this.peerChannels.get(targetPeerId);

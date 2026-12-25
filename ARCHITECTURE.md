@@ -122,6 +122,7 @@ Spore separates **Catalog Discovery** from **Data Transfer** to maintain high sp
 - A user's shared library is represented as a **Compressed Manifest**:
   - Contains artist, album, track names, bitrate, duration, file size, and the file's root BLAKE3 hash.
 - This manifest is published onto a Freenet contract associated with the user's cryptographic identity (`@pubkey...`).
+- A contract holds 2000 tracks, so a larger library spans several: page 0 in room `spore-catalog:<peer>`, page n in `spore-catalog:<peer>:<n>`, up to 50 pages (100 000 tracks). Pages of one publish share a `ts` and go out last first; readers stop at a page that is missing, not full, or older than page 0. Spore up to 0.6.4 reads only page 0.
 - Connected peers query Freenet contracts to perform keyword searches across all announced catalogs.
 
 ### 4.2 Data Transfer Options

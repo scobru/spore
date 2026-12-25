@@ -14,7 +14,7 @@ globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v
 globalThis.window = { __TAURI_INTERNALS__: { invoke: (cmd, args) => { invokes.push(cmd); return invokeImpl(cmd, args); } } };
 
 const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
-const { FreenetP2pNode, MAX_DOWNLOAD_RETRIES } = await vite.ssrLoadModule('/src/lib/freenetP2p.ts');
+const { FreenetP2pNode, MAX_DOWNLOAD_RETRIES, MAX_DOWNLOADS_PER_PEER } = await vite.ssrLoadModule('/src/lib/freenetP2p.ts');
 // Only now (Vite itself relies on real timers while loading modules).
 globalThis.setTimeout = (fn, _ms, ...a) => realSetTimeout(fn, 0, ...a);
 const tick = () => new Promise((r) => realSetTimeout(r, 20));
@@ -138,6 +138,34 @@ function setup({ connectFailures = 0 } = {}) {
   await until(() => log.length === 2);
   invokeImpl = async () => undefined;
   assert.deepEqual(log, ['write_file_chunk', 'cancel_download_part']);
+}
+
+// 9. A whole folder: only a few downloads per peer run at once, the rest wait their turn; other peers aren't held up.
+{
+  const { node, sent, events, callbacks } = setup();
+  const ids = Array.from({ length: 10 }, (_, i) => `q${i}`);
+  await Promise.all(ids.map((id) => node.startDownload(id, 'peer', track, '/dl', callbacks)));
+  const asked = () => sent.map((m) => m.transferId);
+  assert.deepEqual(asked(), ids.slice(0, MAX_DOWNLOADS_PER_PEER));
+  await node.startDownload('other', 'peer2', track, '/dl', callbacks);
+  assert.equal(asked().at(-1), 'other');
+
+  // A cancelled waiting download takes no slot; a cancelled, failed or finished running one frees its own.
+  node.cancelDownload(ids[3]);
+  await tick();
+  assert.equal(sent.length, MAX_DOWNLOADS_PER_PEER + 1);
+  node.cancelDownload(ids[0]);
+  node.failDownload(ids[1], 'gone', { fatal: true });
+  await node.handleControlMessage('peer', null, { type: 'file_done', transferId: ids[2] });
+  await until(() => sent.length === MAX_DOWNLOADS_PER_PEER + 4);
+  assert.deepEqual(asked().slice(-3), ids.slice(4, 7));
+
+  // The peer going away is a failure of the downloads it was sending, not of those still waiting.
+  const dc = {};
+  node.wireDataChannel('peer', { close() {} }, dc);
+  events.retries.length = 0;
+  dc.onclose();
+  assert.equal(events.retries.length, MAX_DOWNLOADS_PER_PEER);
 }
 
 console.log('all retry checks passed');
