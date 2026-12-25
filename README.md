@@ -240,17 +240,19 @@ Spore provides automated local build scripts and a GitHub Actions matrix workflo
 
 #### 2. Automated Multi-Platform CI/CD (GitHub Actions)
 
-Pushing a version tag automatically compiles, signs, and attaches installers for all platforms to a GitHub Release:
+Every commit on `main` is released automatically once its E2E run passes. The version is the next patch after the newest tag (`v0.6.5`, then `v0.6.6`). When several commits land while a release is building, they share the next one.
+
+To start a new minor or major series, either raise `version` in `package.json` in the commit itself, or push the tag:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.7.0
+git push origin v0.7.0
 ```
 
 The workflow in `.github/workflows/release.yml` builds:
 - **Windows x64**: `Spore_x64-setup.exe` & `Spore_x64.msi`
 - **macOS Apple Silicon**: `Spore_aarch64.dmg`
-- **Linux x64**: `spore_amd64.AppImage` & `spore_amd64.deb`
+- **Linux x64**: `spore_amd64.AppImage`, `spore_amd64.deb` & `spore_x86_64.rpm`
 
 ---
 
