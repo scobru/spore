@@ -1,16 +1,68 @@
 name: Release Multiplatform
 
+# Every commit on main gets its own release once its E2E run is green. A pushed v* tag releases that exact version.
 on:
+  workflow_run:
+    workflows: [E2E]
+    types: [completed]
+    branches: [main]
   push:
     tags:
       - 'v*'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+# Automatic releases go one at a time, or two runs would pick the same version. If several commits land during a
+# build, only the newest waits. Runs for a failed E2E get a group of their own, so they can't displace a waiting one.
+concurrency:
+  group: release-${{ github.event_name == 'push' && github.ref || github.event.workflow_run.conclusion || 'success' }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  version:
+    # event == push: a fork's pull request can come from a branch that is also called main.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # In a workflow_run, github.sha is main's newest commit, not the one E2E tested.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      # The next patch after the newest tag, or package.json's version when someone raised it above that (0.7.0).
+      - name: Pick the version
+        id: pick
+        run: |
+          semver='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=${GITHUB_REF_NAME#v}
+          elif git tag --points-at HEAD | grep -qE "$semver"; then
+            echo "::notice::This commit already has a version tag, nothing to release."
+            exit 0
+          else
+            latest=$(git tag --list | grep -E "$semver" | sort -V | tail -n 1)
+            latest=${latest#v}
+            latest=${latest:-0.0.0}
+            version=$(jq -r .version package.json)
+            if [ "$(printf '%s\n' "$latest" "$version" | sort -V | tail -n 1)" = "$latest" ]; then
+              version=${latest%.*}.$((${latest##*.} + 1))
+            fi
+          fi
+          echo "Releasing v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.version != ''
     strategy:
       fail-fast: false
       matrix:
@@ -27,6 +79,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -34,11 +88,12 @@ jobs:
           node-version: 22
           cache: 'npm'
 
-      # tauri-action publishes to the release named after the app version, so it must match the pushed tag.
-      - name: Set app version from tag
-        if: github.ref_type == 'tag'
+      # Not committed back: package.json in the repo only sets a floor for the next version.
+      - name: Set app version
         shell: bash
-        run: npm version --no-git-tag-version --allow-same-version "${GITHUB_REF_NAME#v}"
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: npm version --no-git-tag-version --allow-same-version "$VERSION"
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -73,37 +128,13 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci || npm install
 
+      # Without a tagName the action only builds; the publish job makes the release.
       - name: Build Tauri Application
         uses: tauri-apps/tauri-action@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: v__VERSION__
-          releaseName: 'Spore v__VERSION__'
-          releaseBody: |
-            🍄 **Spore v__VERSION__** — Sovereign P2P Music & Library Client for Freenet.
-            
-            ### Downloads
-            - **Windows**: `.exe` (NSIS Installer) / `.msi`
-            - **macOS**: `.dmg` (Apple Silicon)
-            - **Linux**: `.AppImage` / `.deb`
-            
-            ### Features
-            - Radio listener tuner state machine: automatic direct fallback when a relayed stream closes cleanly or goes silent for 8s, Freenet node URL & contract pointer timeout fixes
-            - DJ Mic Talkover in Playlist radio mode (Hold to Talk `(T)` / Mic On Air latch, smooth music ducking on air and locally, VU meter, Voice FX, live `DJ ON MIC` badge)
-            - Live Liner Notes: stream per-track `.description`/`.txt`/`.nfo`/tag notes and folder/playlist notes to Spore and web listeners with collapsible cards, clickable links, 20-track session history, in-app note editor (Radio & Edit Tags), and built-in guide
-            - Folder queue picker in Broadcast Queue (Load / +Add album subfolders in natural track order)
-            - Shared libp2p station invite published on broadcast start
-            - Sovereign P2P crate digging & music library sharing, with folder structure preserved
-            - Lobby chat with unread badge and sound
-            - Radio Listen tab: listeners make their own tickets, one invite per station
-            - Spore Radio FM broadcast station with 4-slot ring buffer (~240 KB max)
-            - Multi-format tags reader and in-place ID3v2/Vorbis editor
-            - Fast, clean, serverless desktop architecture
-          releaseDraft: false
-          prerelease: false
           args: ${{ matrix.args }}
 
+      # macOS builds with --target, so its bundle is one directory deeper.
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -111,8 +142,38 @@ jobs:
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi
-            src-tauri/target/release/bundle/dmg/*.dmg
+            src-tauri/target/*/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/deb/*.deb
-          if-no-files-found: warn
+            src-tauri/target/release/bundle/rpm/*.rpm
+          if-no-files-found: error
 
+  # Runs only when every platform built, so the latest release always has all its installers.
+  # A manual run on another branch only builds, to try changes to this workflow.
+  publish:
+    needs: [version, build]
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v${{ needs.version.outputs.version }}
+      SHA: ${{ needs.version.outputs.sha }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Publish the release
+        run: |
+          mapfile -t files < <(find dist -type f)
+          # A release made by hand on GitHub pushes its tag too: add the installers to it.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            gh release create "$TAG" "${files[@]}" --target "$SHA" --title "Spore $TAG" --generate-notes --notes "🍄 Sovereign P2P Music & Library Client for Freenet.
+
+          **Windows**: \`.exe\` or \`.msi\` · **macOS** (Apple Silicon): \`.dmg\` · **Linux**: \`.AppImage\`, \`.deb\` or \`.rpm\`"
+          fi
