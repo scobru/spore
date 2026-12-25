@@ -17,7 +17,7 @@ permissions:
 # Automatic releases go one at a time, or two runs would pick the same version. If several commits land during a
 # build, only the newest waits. Runs for a failed E2E get a group of their own, so they can't displace a waiting one.
 concurrency:
-  group: release-${{ github.event_name == 'push' && github.ref || github.event.workflow_run.conclusion || 'success' }}
+  group: release-${{ github.event.workflow_run.conclusion == 'success' && 'refs/heads/main' || github.event.workflow_run.conclusion || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -67,7 +67,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: 'macos-latest'
+          # Intel runner building for Apple Silicon: GitHub often has no arm64 macOS runner free and drops the job.
+          - platform: 'macos-15-intel'
             args: '--target aarch64-apple-darwin'
           - platform: 'ubuntu-22.04'
             args: ''
@@ -98,7 +99,7 @@ jobs:
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
+          targets: ${{ matrix.platform == 'macos-15-intel' && 'aarch64-apple-darwin' || '' }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -153,8 +154,9 @@ jobs:
       - name: Publish the release
         run: |
           mapfile -t files < <(find dist -type f)
-          # A release made by hand on GitHub pushes its tag too: add the installers to it.
-          if gh release view "$TAG" > /dev/null 2>&1; then
+          # A release made by hand on GitHub pushes its tag too: add the installers to it. An automatic run must not:
+          # if it is re-run late, a newer commit may have taken its version, and create then fails.
+          if [ "$GITHUB_REF_TYPE" = tag ] && gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "${files[@]}" --clobber
           else
             gh release create "$TAG" "${files[@]}" --target "$SHA" --title "Spore $TAG" --generate-notes --notes "🍄 Sovereign P2P Music & Library Client for Freenet.
