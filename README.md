@@ -59,7 +59,7 @@ Grab the file for your system from the [Releases page](https://github.com/scobru
 2. **My Shares**: add the music folders you want to share.
 3. **Search** to dig through other peers' libraries, **Radio FM** to broadcast or listen, **Chat** for the lobby.
 
-No Freenet node? Spore still works peer to peer through `lp2p:` invites: set **Settings → Network → Connection backend** to **libp2p**. Listeners without Spore can tune in from the browser via [SporeFM](https://sporefm.scobrudot.dev) or the [web listener](https://sporefm.scobrudot.dev/listen/).
+No Freenet node? Search, downloads and chat need one, but radio still works through `lp2p:` invites: set **Settings → Network → Connection backend** to **libp2p**. Listeners without Spore can tune in from the browser via [SporeFM](https://sporefm.scobrudot.dev) or the [web listener](https://sporefm.scobrudot.dev/listen/).
 
 ---
 
@@ -92,7 +92,7 @@ Traditional P2P clients either rely on centralized indexing servers (like origin
 ### 3. 📁 High-Performance Local Shares
 - **Rust Multi-Thread Scanner**: Scans deep folder trees (`walkdir`) and parses metadata using `lofty` without blocking the UI.
 - **BLAKE3 Content Addressing**: Cryptographically hashes files for tamper-proof verification and chunk mapping.
-- **Freenet Manifest Publisher**: Compresses and announces your library onto Freenet contracts so peers can discover your shared music.
+- **Freenet Manifest Publisher**: Announces your library onto Freenet contracts so peers can discover your shared music.
 
 ### 4. 👥 Peer Folder Explorer (Browse Shares)
 - Right-click or inspect any peer to view their full shared album folder hierarchy.
@@ -183,11 +183,11 @@ To prevent malware injection, trojans (`.exe`, `.scr`, `.bat`), and junk bloat t
 
 ## 🔒 Privacy & Network Model
 
-- **Direct P2P (default):** downloads and radio connect peers directly over WebRTC (Google's public STUN server helps find a route), so the peers you talk to see your IP address. A system VPN (Mullvad, ProtonVPN, WireGuard…) hides it behind the VPN's address.
-- **libp2p backend (experimental, Settings → Network):** reaches peers directly, through relays or over Tor. Its **Onion-only** mode uses a Tor-only identity, so peers and the directory never see your IP; it is slower, and the peer ID changes at every start.
+- **Direct P2P (default):** downloads and radio connect peers directly over WebRTC (Google's public STUN server helps find a route), so the peers you talk to see your IP address. The connection offers that carry it pass through a public Freenet contract, unencrypted. A system VPN (Mullvad, ProtonVPN, WireGuard…) hides it behind the VPN's address.
+- **libp2p backend (experimental, Settings → Network):** reaches peers directly, through relays or over Tor. Its **Onion-only** mode uses a Tor-only identity for libp2p traffic; it is slower, and the peer ID changes at every start. **It does not fully hide your IP yet**: Spore still uses WebRTC with peers that aren't on libp2p, which shows them your address. Use a VPN if that matters to you.
 - **What goes through Freenet:** the shares directory (who is online and what they share), the lobby and radio room signalling. File contents and audio do not.
 
-For a deep dive into the internal design, see [ARCHITECTURE.md](ARCHITECTURE.md).
+What Freenet, WebRTC and libp2p-rtc each do, step by step: [The stack in plain words](ARCHITECTURE.md#the-stack-in-plain-words). The rest of [ARCHITECTURE.md](ARCHITECTURE.md) covers the internal design.
 
 ---
 
