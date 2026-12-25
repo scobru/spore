@@ -184,7 +184,7 @@ To prevent malware injection, trojans (`.exe`, `.scr`, `.bat`), and junk bloat t
 ## 🔒 Privacy & Network Model
 
 - **Direct P2P (default):** downloads and radio connect peers directly over WebRTC (Google's public STUN server helps find a route), so the peers you talk to see your IP address. The connection offers that carry it pass through a public Freenet contract, unencrypted. A system VPN (Mullvad, ProtonVPN, WireGuard…) hides it behind the VPN's address.
-- **libp2p backend (experimental, Settings → Network):** reaches peers directly, through relays or over Tor. Its **Onion-only** mode uses a Tor-only identity for libp2p traffic; it is slower, and the peer ID changes at every start. **It does not fully hide your IP yet**: Spore still uses WebRTC with peers that aren't on libp2p, which shows them your address. Use a VPN if that matters to you.
+- **libp2p backend (experimental, Settings → Network):** reaches peers directly, through relays or over Tor. Its **Onion-only** mode uses a Tor-only identity and turns WebRTC off, so peers and the directory never see your IP. It is slower, the peer ID changes at every start, and you can't connect to peers that aren't on libp2p. It covers connections to peers only: web requests, such as listing a station on SporeFM or playing a stream URL, still go out from your address.
 - **What goes through Freenet:** the shares directory (who is online and what they share), the lobby and radio room signalling. File contents and audio do not.
 
 What Freenet, WebRTC and libp2p-rtc each do, step by step: [The stack in plain words](ARCHITECTURE.md#the-stack-in-plain-words). The rest of [ARCHITECTURE.md](ARCHITECTURE.md) covers the internal design.

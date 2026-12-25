@@ -16,7 +16,7 @@ import { ContractCodeT } from "@freenetorg/freenet-stdlib/common";
 import { RelatedContractsT } from "@freenetorg/freenet-stdlib/client-request";
 import { blake3 } from "@noble/hashes/blake3.js";
 import { invoke } from "@tauri-apps/api/core";
-import { createPeerConnection, usingLibp2p } from "./rtc";
+import { createPeerConnection, usingLibp2p, webrtcBlocked } from "./rtc";
 import { libp2p } from "./libp2p";
 import { currentP2pCodeHash, resolveP2pContract } from "./contractPointer";
 import { notFuture } from "./clockSkew";
@@ -683,7 +683,7 @@ export class FreenetP2pNode {
       await publish();
       this.libp2pTimer = setInterval(() => void publish(), LIBP2P_REPUBLISH_MS);
     } catch (err) {
-      console.warn("[Spore P2P] libp2p mode failed to start; connections use WebRTC:", err);
+      console.warn("[Spore P2P] libp2p mode failed to start:", err);
     }
   }
 
@@ -743,7 +743,7 @@ export class FreenetP2pNode {
   }
 
   private async acceptOffer(sigId: string, sig: P2pSignal): Promise<void> {
-    if (!this.api || !sig.offer) return;
+    if (!this.api || !sig.offer || webrtcBlocked()) return;
     const pc = createPeerConnection(RTC_CONFIG);
 
     pc.ondatachannel = (ev) => {
@@ -998,7 +998,7 @@ export class FreenetP2pNode {
           this.wireDataChannel(targetPeerId, { close: () => dc.close() }, dc);
           return dc;
         } catch (err) {
-          console.warn(`[Spore P2P] libp2p connection to ${targetPeerId} failed; trying WebRTC:`, err);
+          console.warn(`[Spore P2P] libp2p connection to ${targetPeerId} failed; ${webrtcBlocked() ? "WebRTC is off (onion-only)" : "trying WebRTC"}:`, err);
         }
       }
     }

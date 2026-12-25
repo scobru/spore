@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeMusic } from "../lib/fixtures.mjs";
 import { appBinary, childEnv, freePort, waitPort } from "../lib/harness.mjs";
-import { scanMusic, setup, tab } from "../lib/spore.mjs";
+import { downloadFrom, publishCatalog, scanMusic, setup } from "../lib/spore.mjs";
 import { rtcNodeBinary } from "../lib/tools.mjs";
 
 const PASSWORD = "e2e password";
@@ -50,15 +50,7 @@ async function startDaemon(run) {
 
 /** B syncs until it lists `track` from the daemon, downloads it, and has the daemon's bytes. */
 async function download(b, track) {
-  await tab(b, "Search");
-  const row = `[...document.querySelectorAll('tbody tr')].find((r) => r.textContent.includes(${JSON.stringify(track.title)}) && r.textContent.includes('@e2e_daemon'))`;
-  await until(`B finding "${track.title}"`, 90_000, async () => {
-    await b.ui.click("css:button[title='Fetch peer catalogs from Freenet']");
-    await b.page.waitFor("!document.querySelector(\"button[title='Fetch peer catalogs from Freenet']\")?.textContent.includes('Syncing')", { timeoutMs: 60_000, what: "the sync to finish" });
-    await b.ui.fill("Search artist, track", track.title);
-    return b.page.eval(`!!${row}`);
-  });
-  await b.page.eval(`${row}.querySelector("button[title='Download track']").click()`);
+  await downloadFrom(b, "e2e_daemon", track);
   const saved = await until(`B saving "${track.title}"`, 120_000, () => findFile(b.downloads, path.basename(track.path)));
   assert.equal(sha256(path.join(b.downloads, saved)), track.sha256, "B's copy is the daemon's file");
 }
@@ -104,8 +96,7 @@ export default {
       const invoke = await logIn(daemon.url);
       assert.equal((await invoke("load_library")).length, daemon.tracks.length);
       const [wanted] = await scanMusic(b);
-      await b.ui.click("Publish Catalog on Freenet");
-      await b.ui.waitText("Catalog published on Freenet", { timeoutMs: 90_000 });
+      await publishCatalog(b);
       const { path: _, ...track } = (await b.page.evalAsync("window.__TAURI_INTERNALS__.invoke('load_library')")).find((t) => t.title === wanted.title);
       const peerId = await b.page.eval("localStorage.getItem('spore_p2p_peer_id')");
       await invoke("daemon_download", { id: "dl-e2e", peerId, peerUser: b.username, track: { ...track, path: "" } });

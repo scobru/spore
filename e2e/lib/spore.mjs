@@ -8,9 +8,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
  * Configures instance `inst` and reloads it: its name, backend (`libp2p` by default), the run's Freenet testnet and
  * local relay when the run has them, download and music folders. Nothing goes to public services: no SporeFM
- * listing, the local relay as the only libp2p bootstrap.
+ * listing, the local relay as the only libp2p bootstrap. `libp2p` overrides libp2p settings.
  */
-export async function setup(run, inst, { backend = "libp2p", username = `e2e_${inst.name}` } = {}) {
+export async function setup(run, inst, { backend = "libp2p", username = `e2e_${inst.name}`, libp2p = {} } = {}) {
   const entries = {
     spore_username: username,
     spore_rtc_backend: backend,
@@ -23,7 +23,7 @@ export async function setup(run, inst, { backend = "libp2p", username = `e2e_${i
   };
   if (run.freenet) entries.spore_freenet_ws_url = run.freenet.wsUrl;
   // The run's relay, or none that answers: never the public relays Spore defaults to.
-  entries.spore_libp2p_settings = { node: "builtin", relays: [run.relay?.addr ?? NOWHERE], relayForOthers: false, torFallback: false, onionOnly: false };
+  entries.spore_libp2p_settings = { node: "builtin", relays: [run.relay?.addr ?? NOWHERE], relayForOthers: false, torFallback: false, onionOnly: false, ...libp2p };
   await inst.configure(entries);
   inst.username = username;
 }
@@ -47,6 +47,26 @@ export async function scanMusic(inst) {
   await inst.ui.click("Scan Directory");
   await inst.ui.waitText(`Scan finished: ${tracks.length} audio tracks`, { timeoutMs: 60_000 });
   return tracks;
+}
+
+/** Publishes the instance's scanned library on the Freenet testnet. */
+export async function publishCatalog(inst) {
+  await inst.ui.click("Publish Catalog on Freenet");
+  await inst.ui.waitText("Catalog published on Freenet", { timeoutMs: 90_000 });
+}
+
+/** Syncs until search lists `track` from the peer named `username`, then clicks its download button. */
+export async function downloadFrom(inst, username, track, { timeoutMs = 90_000 } = {}) {
+  await tab(inst, "Search");
+  const row = `[...document.querySelectorAll('tbody tr')].find((r) => r.textContent.includes(${JSON.stringify(track.title)}) && r.textContent.includes('@${username}'))`;
+  for (const end = Date.now() + timeoutMs; ; await sleep(1000)) {
+    await inst.ui.click("css:button[title='Fetch peer catalogs from Freenet']");
+    await inst.page.waitFor("!document.querySelector(\"button[title='Fetch peer catalogs from Freenet']\")?.textContent.includes('Syncing')", { timeoutMs: 60_000, what: "the sync to finish" });
+    await inst.ui.fill("Search artist, track", track.title);
+    if (await inst.page.eval(`!!${row}`)) break;
+    if (Date.now() > end) throw new Error(`${inst.name} never found "${track.title}" from @${username}`);
+  }
+  await inst.page.eval(`${row}.querySelector("button[title='Download track']").click()`);
 }
 
 /** The lp2p: invite of the instance's live station (libp2p mode). */
@@ -81,12 +101,12 @@ export async function startBroadcast(inst) {
   await inst.ui.waitText("ON AIR", { timeoutMs: 20_000 });
 }
 
-/** Tunes in by invite code (Listen → Advanced: Join by Invite Code), with a real click on Join. */
-export async function joinByInvite(inst, invite) {
+/** Tunes in by invite code (Listen → Advanced: Join by Invite Code), with a real click on Join unless `click` says "click". */
+export async function joinByInvite(inst, invite, { click = "realClick" } = {}) {
   await tab(inst, "Radio FM", "Listen");
   await inst.page.eval(`[...document.querySelectorAll('details')].forEach((d) => { if (d.textContent.includes('Join by Invite Code')) d.open = true; })`);
   await inst.ui.fill("css:textarea[aria-label='Invite code']", invite);
-  await inst.ui.realClick("css:details[open] button");
+  await inst.ui[click]("css:details[open] button");
 }
 
 /** The track `inst` is broadcasting now (from its "Currently Transmitting" panel), among `tracks`. */

@@ -5,7 +5,7 @@
 // listener (a replicator stream), with a channel per listener as the fallback.
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ChannelTransport, RustDataChannel, startPcmPlayback, tapPcm, usingLibp2p } from './rtc';
+import { ChannelTransport, LIBP2P_SETTINGS_KEY, RustDataChannel, startPcmPlayback, tapPcm, usingLibp2p } from './rtc';
 import { RtcChannel, RtcNode } from './rtcNode';
 import { encodeAudio, encodeLibp2pInvite, encodeMeta, parseRadioMessage, RADIO_PROTOCOL, RADIO_PROTOCOL_V2, type RadioMeta } from './libp2pRadio';
 import { connectionState, start, step, type TunerEffect, type TunerEvent, type TunerState } from './radioTuner';
@@ -35,7 +35,6 @@ export interface Libp2pSettings {
   onionOnly: boolean;
 }
 
-const SETTINGS_KEY = 'spore_libp2p_settings';
 /**
  * Public relay run by free-network (free-network/nixos-infra, host freenet-prod-mkg). Its identity
  * is persistent, so this address is stable. It's also rtc-node's built-in bootstrap relay.
@@ -55,7 +54,7 @@ const DEFAULT_SETTINGS: Libp2pSettings = {
 
 export function getLibp2pSettings(): Libp2pSettings {
   try {
-    const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<Libp2pSettings>;
+    const stored = JSON.parse(localStorage.getItem(LIBP2P_SETTINGS_KEY) ?? '{}') as Partial<Libp2pSettings>;
     return { ...DEFAULT_SETTINGS, ...stored };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -92,7 +91,7 @@ async function connectLocal(url: string, tor: boolean, onionOnly: boolean): Prom
 }
 
 export function setLibp2pSettings(settings: Libp2pSettings): void {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  localStorage.setItem(LIBP2P_SETTINGS_KEY, JSON.stringify(settings));
 }
 
 export interface Libp2pInfo {
