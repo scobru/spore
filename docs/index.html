@@ -137,7 +137,7 @@
       <h2>Before you install</h2>
       <ul class="facts">
         <li><b>It is early software.</b> Spore is young and so is the Freenet network it runs on. Expect bugs, peers that come and go, and things that change between releases.</li>
-        <li><b>Peers can see your IP address.</b> By default downloads and radio connect you directly to other peers (WebRTC, with Google's public STUN server), so they see your IP. Use a VPN, or switch to the experimental libp2p backend and its <i>Onion-only</i> mode in Settings, which routes Spore's traffic over Tor (slower).</li>
+        <li><b>Peers can see your IP address.</b> By default downloads and radio connect you directly to other peers (WebRTC, with Google's public STUN server), so they see your IP. Use a VPN, or switch to the experimental libp2p backend and its <i>Onion-only</i> mode in Settings, which uses Tor (slower) but still connects over WebRTC to peers that aren't on libp2p, showing them your IP.</li>
         <li><b>Without a Freenet node, very little works.</b> Search, shared libraries, the lobby and <code>spore:radio:</code> links all go through Freenet. Without it you can only use radio over libp2p invite codes and the manual connection fallback.</li>
         <li><b>Music only.</b> Spore shares audio files plus covers, booklets, cue sheets and rip logs. Everything else, executables included, is ignored.</li>
         <li><b>What you share is your responsibility.</b> There is no central index and no moderation. Share only music you have the right to share.</li>

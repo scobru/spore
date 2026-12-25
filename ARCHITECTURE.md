@@ -4,6 +4,28 @@ This document outlines the internal architecture, network mechanics, and design 
 
 ---
 
+## The stack in plain words
+
+Freenet is how peers **find** each other; WebRTC or libp2p-rtc is how they **talk**. Files and audio never go through Freenet.
+
+| Piece | Its job in Spore | Without it |
+| :--- | :--- | :--- |
+| **Freenet** (a node you run, `127.0.0.1:7509`) | The shared notice board: who is online, what each peer shares, the #lobby chat, radio rooms, and the messages two peers exchange to set up a connection. | No search, downloads, lobby or `spore:radio:` links. Radio still works through invite codes. |
+| **WebRTC** (default) | The direct line between two peers, for files and radio. Uses the webview's own WebRTC, or a Rust one built into Spore where the webview has none (Linux). | Needs libp2p mode, and only reaches peers that use it too. |
+| **libp2p-rtc** (experimental, *Settings → Network*) | Another line between peers. It can also go through a relay or Tor when a direct connection fails, and one relay can carry a radio broadcast to many listeners. Spore downloads and runs it as a separate program, `rtc-node`. | Nothing changes: it's off by default. |
+| **Tauri + Rust** | The desktop app: scans folders, reads tags, hashes, reads and writes files. | – |
+| **React** | The interface. The peer-to-peer logic runs here too (`src/lib/`). | – |
+| **BLAKE3** | Each file's fingerprint: the name it is requested by, and the check that the download arrived intact. | – |
+
+**What happens when you download a track:**
+
+1. The other peer published its list of tracks on Freenet. Spore fetched it, and your search runs on your own computer over the lists it fetched.
+2. Spore opens a connection to that peer. Over WebRTC, the two sides swap an offer and an answer through Freenet, with a public STUN server (Google's) telling each its public address. Over libp2p, Spore dials the peer ID and addresses from the peer's Freenet entry.
+3. Spore asks for the file by its BLAKE3 hash, and the peer sends it over that connection in 32 KB chunks.
+4. Spore checks the hash of the complete file, then moves it into your download folder.
+
+---
+
 ## 1. High-Level Architecture Overview
 
 Spore uses a dual-engine architecture: a high-performance **Rust native backend** for file I/O, audio tag parsing, and cryptographic hashing, coupled with a reactive **React 19 / TypeScript frontend** encapsulated within **Tauri v2**.
@@ -40,9 +62,10 @@ Spore uses a dual-engine architecture: a high-performance **Rust native backend*
 +--------------------------------------▼-----------------------------------+
 |                         LOCAL FREENET DAEMON                             |
 |                                                                          |
-|  * Decentralized State Contracts (Join-semilattice merges)               |
-|  * User Library Manifests (Content-addressed catalog)                    |
-|  * Reed-Solomon Blob Storage (`freenet-blob`)                             |
+|  * State contracts (WASM) that merge everyone's updates                  |
+|  * Peer directory, track catalogs, connection signalling                 |
+|  * Radio rooms and the #lobby                                            |
+|  * No file contents or audio: those go peer to peer (section 4.2)        |
 +--------------------------------------------------------------------------+
 ```
 
@@ -66,6 +89,7 @@ Spore executes all file discovery in compiled Rust:
 pub struct TrackMetadata {
     pub path: String,
     pub filename: String,
+    pub folder: String, // relative to the shared root
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -81,10 +105,13 @@ pub struct TrackMetadata {
 ```
 
 ### 2.2 Tauri Commands Exposed to Frontend
-1. **`scan_music_folder(folder_path: String) -> Result<Vec<TrackMetadata>, String>`**
-   Scans the directory provided, extracts all audio metadata, and returns an array of typed tracks to the frontend in a single IPC call.
+The full list is in `src-tauri/src/lib.rs`. The main ones for files:
+1. **`scan_music_folder`**
+   Scans the directory provided, reports progress as it goes, and returns the typed tracks to the frontend.
 2. **`compute_file_hash(file_path: String) -> Result<String, String>`**
    Computes the BLAKE3 hash for an individual file on disk.
+3. **`read_file_chunk`**, **`write_file_chunk`**, **`finalize_download`**
+   Read a chunk to upload, write a received one to a `.part` file, and check the finished file's BLAKE3 hash before renaming it.
 
 ---
 
@@ -116,34 +143,30 @@ To stream audio directly without loading entire multi-megabyte files into memory
 
 ## 4. Freenet Integration & Data Transfer
 
-Spore separates **Catalog Discovery** from **Data Transfer** to maintain high speed while leveraging Freenet's decentralized guarantees.
+Spore separates **Catalog Discovery** from **Data Transfer**: the first goes through Freenet, the second never does.
 
 ### 4.1 Catalog Discovery (Freenet Contracts)
-- A user's shared library is represented as a **Compressed Manifest**:
-  - Contains artist, album, track names, bitrate, duration, file size, and the file's root BLAKE3 hash.
-- This manifest is published onto a Freenet contract associated with the user's cryptographic identity (`@pubkey...`).
+- A user's shared library is published as a **catalog**: plain JSON with each track's relative path, tags, format, bitrate, duration, size and BLAKE3 hash.
+- The **directory** (room `spore-p2p-directory-v1`) lists peers: a random peer ID made on first run, username, track count, last-seen time and, in libp2p mode, libp2p addresses. It keeps the 64 most recent peers and the 32 most recent connection signals.
+- **No authentication**: entries aren't signed, so anyone can publish under any peer ID or username.
 - A contract holds 2000 tracks, so a larger library spans several: page 0 in room `spore-catalog:<peer>`, page n in `spore-catalog:<peer>:<n>`, up to 50 pages (100 000 tracks). Pages of one publish share a `ts` and go out last first; readers stop at a page that is missing, not full, or older than page 0. Spore up to 0.6.4 reads only page 0.
-- Connected peers query Freenet contracts to perform keyword searches across all announced catalogs.
+- Search is local: Spore fetches the catalogs of peers seen in the last 10 minutes and filters them on the user's machine. Queries don't leave it.
 
 ### 4.2 Data Transfer Options
 
-#### Mode A: Direct P2P Streaming (WebRTC / Freehole Engine)
-- **Signaling**: Peer connection handshake (SDP Offer/Answer and ICE candidates) is exchanged via Freenet state contracts or the ZEN signaling protocol (~2 KB payload).
-- **Data Transfer**: Once connected, files are streamed directly over a binary `RTCDataChannel` in 64 KB chunks.
-- **Zero Database Overhead**: Raw audio files travel over UDP wire-speed without entering Freenet contract state.
-- **Privacy Note**: To mask IP addresses in this mode, users simply run a system-wide VPN.
+Both modes carry the same messages (`src/lib/freenetP2p.ts`): `request_file` with a BLAKE3 hash and an offset to resume from, then binary frames of 32 KB, then `file_done`. The receiver checks the whole file's hash; a mismatch starts it over. At most 3 downloads run at once per peer.
 
-#### Mode B: Native Decentralized Blob Storage (`freenet-blob`)
-- Powered by `freenet-blob`:
-  - Files are partitioned into 256 KB shards.
-  - Generates parity shards using a **Galois Field $\text{GF}(2^8)$ Reed-Solomon** matrix ($K$-of-$N$ encoding).
-  - Shards are distributed across Freenet nodes under `blake3(chunk)` keys.
-  - **Self-Healing**: If nodes go offline, any client can reconstruct the missing shards and republish them with `repairBlob()`.
-  - **100% Anonymous**: IP addresses are never revealed between peers.
+#### WebRTC (default, `src/lib/rtc.ts`)
+- **Signaling**: one SDP offer and one answer, with every ICE candidate included, exchanged through the directory contract.
+- **Data Transfer**: a binary `RTCDataChannel`, encrypted by WebRTC itself (DTLS).
+- **Backends**: the webview's `RTCPeerConnection`, or webrtc-rs (`src-tauri/src/rtc.rs`) where there is none. They work with each other.
+- **NAT**: STUN only (`stun.l.google.com`), no TURN relay, so two peers behind strict NATs may fail to connect.
+- **Privacy Note**: the peer sees your IP address. So can anyone reading the directory contract while the offer or answer is in it, since ICE candidates contain addresses and are not encrypted. A system-wide VPN hides it.
 
-#### Mode C: libp2p (opt-in, `src/lib/libp2p.ts` + `src-tauri/src/libp2p_link.rs`)
+#### libp2p (opt-in, `src/lib/libp2p.ts` + `src-tauri/src/rtc_node.rs`)
 - Built on [libp2p-rtc](https://github.com/free-network/libp2p-rtc): direct connections, NAT hole punching, relays metered by signed byte receipts (repayable with proof-of-work), and a Tor fallback with an onion-only privacy mode.
-- **Discovery**: each peer's directory entry (`PeerInfo.libp2p` in `p2p-contract`) carries its libp2p PeerId and addresses; peers dial each other directly, with no offer/answer round trip. Peers without libp2p info are reached over WebRTC.
+- **Discovery**: each peer's directory entry (`PeerInfo.libp2p` in `p2p-contract`) carries its libp2p PeerId and addresses; peers dial each other directly, with no offer/answer round trip. Peers without libp2p info, or that can't be reached over libp2p, are reached over WebRTC. The directory lookup needs Freenet, so only radio works without a node (through `lp2p:` invites).
+- **Onion-only is not enforced on WebRTC**: that fallback, and answering other peers' WebRTC offers, stay on in onion-only mode and reveal the IP address. The setting only covers libp2p traffic.
 - **Radio**: invites are `lp2p:<PeerId+addrs>` and need no answer code; audio is Opus, published once through a relay that copies it to every listener (a libp2p-rtc replicator stream, whose ticket the invite carries), with a channel from each listener to the broadcaster as the fallback. One invite serves the whole station: each listener tunes in with a ticket it makes up. The broadcaster knows listeners by PeerId, from their channel and, on relays that say so, from the relay's `subscribed`/`unsubscribed` events. Over Freenet the broadcaster still answers each join with that invite, but a listener uses any invite already in the room instead of waiting. Radio messages (`/spore/radio/2`, and the relayed stream) start with a type byte: `0x00` then one Opus packet, `0x80` then station metadata as JSON (`station_name`, `genre`, `dj_name`, `now_playing`). The metadata is the relayed stream's header, which relays send each new listener first and current ones when it changes; direct listeners get it after their ticket and on change. Invites say `v: 2` and carry the stream's ticket as `stream2`, so older Spore, which reads only `stream`, tunes in directly on `/spore/radio/1` and gets bare Opus.
 
 ### 4.2.1 Contract upgrades (signed pointer)
@@ -165,14 +188,11 @@ Spore separates **Catalog Discovery** from **Data Transfer** to maintain high sp
 ## 5. Security Model
 
 1. **Content Security Policy (CSP):**
-   Explicitly configured in `tauri.conf.json` to allow local asset streaming while preventing unauthorized outbound network calls:
-   ```json
-   "csp": "default-src 'self' 'unsafe-inline'; media-src 'self' asset: http://asset.localhost https://asset.localhost blob: data:; img-src 'self' asset: http://asset.localhost https://asset.localhost blob: data:;"
-   ```
+   Set in `tauri.conf.json`. No script files load from other origins (inline ones are allowed). `connect-src` allows the local Freenet node and rtc-node, and any `https:`/`wss:` host (e.g. the SporeFM hub), so it does not restrict outbound connections to a list of hosts.
 2. **Read-Only Scanner Scope:**
-   The scanner in `scanner.rs` strictly performs read operations (`File::open`) during directory inspection. It never modifies, renames, or writes to shared source files.
-3. **End-to-End Cryptography:**
-   Transfers negotiated via Freehole use **AES-256-GCM** authenticated encryption with ephemeral keys.
+   The scanner in `scanner.rs` strictly performs read operations (`File::open`) during directory inspection. It never modifies, renames, or writes to shared source files. Only the tag editor and the liner notes editor write there, when the user saves.
+3. **Transport Encryption:**
+   WebRTC connections are encrypted with DTLS. What is published on Freenet (directory, catalogs, signalling, radio rooms, lobby) is public and unencrypted.
 
 ---
 
