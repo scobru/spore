@@ -126,6 +126,36 @@ Traditional P2P clients either rely on centralized indexing servers (like origin
 
 ---
 
+### 8. 🖥️ Daemon Mode (share from a server, 24/7)
+
+`spore --daemon` runs Spore without a window or a display: it shares your folders around the clock and serves the same interface to a browser, behind a password. It is the same program as the app and talks to the same peers. It needs a Freenet node on the server ([step 1](#1-install-and-start-the-freenet-node)).
+
+```bash
+sudo apt install ./Spore_*_amd64.deb   # brings the libraries it needs; no desktop required
+spore --daemon                         # the first run writes ~/.config/dev.scobru.spore/daemon.toml and stops
+```
+
+Set `username`, `folders` and `web_password` in that file ([every setting](src-tauri/src/daemon/daemon.example.toml)), then start it again. To keep it running, save this as `~/.config/systemd/user/spore.service`, then run `systemctl --user enable --now spore` and `sudo loginctl enable-linger $USER`:
+
+```ini
+[Unit]
+Description=Spore daemon
+
+[Service]
+ExecStart=/usr/bin/spore --daemon
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+```
+
+The web interface listens on `127.0.0.1:7720`. From your laptop, open a tunnel with `ssh -L 7720:127.0.0.1:7720 you@server` and go to <http://127.0.0.1:7720/>. It speaks plain HTTP and **whoever has the password can share any folder the daemon's user can read**, so don't open the port to the internet: use the tunnel, a VPN, or a proxy with TLS.
+
+- Shared folders are added and removed in the browser; the other settings are in the file and need a restart. Folders are scanned again every hour.
+- Downloads are saved on the server and go on with the page closed. So does sharing; a radio broadcast stops with the page.
+- Radio in the browser uses WebRTC, so stations that are only on libp2p can't be heard there. The daemon can't use Tor yet.
+
 ## 🎼 Curated Scope: Music & Release Extras Only
 
 To prevent malware injection, trojans (`.exe`, `.scr`, `.bat`), and junk bloat that plagued legacy P2P networks, Spore enforces a strict **Music & Release Extras Only** policy:
@@ -236,7 +266,8 @@ spore/
 │   └── src/
 │       ├── main.rs                  # Application binary entry point
 │       ├── lib.rs                   # Tauri command registration
-│       └── scanner.rs               # Multi-threaded audio metadata & hashing engine
+│       ├── scanner.rs               # Multi-threaded audio metadata & hashing engine
+│       └── daemon/                  # `spore --daemon`: headless peer and web UI
 │
 ├── src/                             # Modern React 19 Frontend
 │   ├── App.tsx                      # Root shell, state store & tab coordinator

@@ -39,22 +39,22 @@ fn err(e: impl std::fmt::Display) -> String {
 #[serde(rename_all = "camelCase")]
 pub struct Libp2pSettings {
     /// Relays to start from (rtc-node's `--bootstrap`); empty means rtc-node's built-in list.
-    relays: Vec<String>,
-    relay_for_others: bool,
+    pub(crate) relays: Vec<String>,
+    pub(crate) relay_for_others: bool,
     /// Spore's own channels use only an onion identity; the node then doesn't relay for others
     /// either. Tor itself is the session's choice (rtc-node protocol v2 and up), not a node flag.
-    onion_only: bool,
+    pub(crate) onion_only: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeInfo {
     /// The node's WebSocket (protocol v3).
-    url: String,
+    pub(crate) url: String,
     /// The node's `--token`: Spore sends it in `hello`, which lets it do everything.
-    token: String,
+    pub(crate) token: String,
     /// Non-fatal problems, e.g. no update check while offline.
-    warnings: Vec<String>,
+    pub(crate) warnings: Vec<String>,
 }
 
 struct Running {
@@ -306,7 +306,18 @@ pub async fn rtc_node_start(
 ) -> Result<NodeInfo, String> {
     // Same directory as the embedded node used: rtc-node reads the same identity.key and ledger.json.
     let state_dir = app.path().app_data_dir().map_err(err)?.join("libp2p");
-    let args = node_args(&settings, &state_dir, &origin);
+    start(&state, &state_dir, &bin_dir(&app)?, &settings, &origin).await
+}
+
+/// `rtc_node_start` without the app: the daemon starts its node here too.
+pub(crate) async fn start(
+    state: &RtcNodeState,
+    state_dir: &Path,
+    bin_dir: &Path,
+    settings: &Libp2pSettings,
+    origin: &str,
+) -> Result<NodeInfo, String> {
+    let args = node_args(settings, state_dir, origin);
     let mut running = state.running.lock().await;
     if let Some(r) = running.as_mut()
         && r.args == args
@@ -319,7 +330,7 @@ pub async fn rtc_node_start(
         let _ = old.child.kill().await;
     }
     let mut warnings = vec![];
-    let bin = ensure_binary(&bin_dir(&app)?, &mut warnings).await?;
+    let bin = ensure_binary(bin_dir, &mut warnings).await?;
     let started = spawn(&bin, &args).await?;
     let info = NodeInfo { url: started.url.clone(), token: started.token.clone(), warnings };
     *running = Some(started);

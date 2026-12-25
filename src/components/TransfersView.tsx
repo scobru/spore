@@ -2,6 +2,7 @@ import { useRef, FC } from 'react';
 import { useVirtualRows } from '../lib/useVirtualRows';
 import { Download, Upload, Pause, Play, Trash2, RotateCw, CheckCircle2, Clock, ArrowDownCircle, ArrowUpCircle, Folder } from 'lucide-react';
 import { Track, TransferItem } from '../types';
+import { daemon } from '../lib/daemon';
 
 interface TransfersViewProps {
   transfers: TransferItem[];
@@ -88,6 +89,7 @@ export const TransfersView: FC<TransfersViewProps> = ({
             <input
               type="text"
               value={downloadDir}
+              readOnly={daemon !== null}
               onChange={(e) => onChangeDownloadDir(e.target.value)}
               className="bg-transparent text-[11px] text-neutral-300 w-48 focus:outline-none font-sans"
               title="Download destination folder"
@@ -220,7 +222,7 @@ export const TransfersView: FC<TransfersViewProps> = ({
                             <RotateCw className="w-3 h-3" />
                           </button>
                         )}
-                        {item.status !== 'completed' && item.status !== 'failed' && (
+                        {!daemon && item.status !== 'completed' && item.status !== 'failed' && (
                           <button
                             onClick={() => onTogglePause(item.id)}
                             title={item.status === 'paused' ? 'Resume' : 'Pause'}
