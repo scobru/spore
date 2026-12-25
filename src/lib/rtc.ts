@@ -2,7 +2,7 @@
 // doesn't (WebKitGTK is built without WebRTC by default), a Rust implementation (src-tauri/src/rtc.rs)
 // stands in behind the same interface. The backend can also be forced in settings.
 // 'libp2p' (src/lib/libp2p.ts) connects peers that publish libp2p info without WebRTC, and uses the
-// 'auto' WebRTC choice for peers that don't.
+// 'auto' WebRTC choice for peers that don't, unless it is in onion-only mode.
 import { Channel, invoke } from '@tauri-apps/api/core';
 
 export type RtcBackend = 'auto' | 'webview' | 'rust' | 'libp2p';
@@ -28,7 +28,23 @@ export function usingRustRtc(): boolean {
 /** Whether libp2p mode is on: peers in the libp2p directory are reached over libp2p. */
 export const usingLibp2p = (): boolean => getRtcBackend() === 'libp2p';
 
+/** Where libp2p.ts keeps its settings. Here because the web listener bundles this file but not that one. */
+export const LIBP2P_SETTINGS_KEY = 'spore_libp2p_settings';
+
+/** Whether WebRTC is off: it shows peers our IP address, which onion-only mode promises not to. */
+export function webrtcBlocked(): boolean {
+  if (!usingLibp2p()) return false;
+  try {
+    return JSON.parse(localStorage.getItem(LIBP2P_SETTINGS_KEY) ?? '{}')?.onionOnly === true;
+  } catch {
+    return false;
+  }
+}
+
 export function createPeerConnection(config: RTCConfiguration): RTCPeerConnection {
+  if (webrtcBlocked()) {
+    throw new Error("Can't connect over libp2p. Onion-only mode is on, so Spore doesn't use WebRTC, which would show your IP address");
+  }
   if (usingRustRtc()) return new RustPeerConnection(config) as unknown as RTCPeerConnection;
   if (!webviewHasWebRtc()) {
     throw new Error('WebRTC backend is set to "webview", but this webview has no WebRTC support');

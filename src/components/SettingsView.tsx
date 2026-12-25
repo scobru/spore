@@ -173,7 +173,7 @@ const Libp2pSection: FC = () => {
       {toggle(
         'onionOnly',
         'Onion-only privacy mode',
-        'Use a Tor-only identity, so peers and the directory never see your IP address. Its peer ID is new each time Spore starts. No relays or direct connections for Spore’s own traffic.'
+        'Use a Tor-only identity, so peers and the directory never see your IP address. Its peer ID is new each time Spore starts. No relays, direct connections or WebRTC: you can’t reach peers and stations that aren’t on libp2p, and they can’t reach you.'
       )}
       <button
         onClick={save}
@@ -251,7 +251,7 @@ export const SettingsView: FC = () => {
           Used for P2P transfers and Spore Radio. <b>Auto</b> uses the webview's own WebRTC when it has one and the
           built-in Rust implementation otherwise (e.g. on Linux, where WebKitGTK ships without WebRTC). Both work with
           peers on the other one. <b>libp2p</b> connects to other libp2p peers directly, through relays or over Tor,
-          with no STUN or TURN servers; peers without it are still reached over WebRTC. Changing this reloads the app,
+          with no STUN or TURN servers; peers without it are still reached over WebRTC, except in onion-only mode. Changing this reloads the app,
           which interrupts running transfers and broadcasts.
         </p>
       </section>
