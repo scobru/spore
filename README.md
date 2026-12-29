@@ -301,9 +301,13 @@ Spore includes a 100% self-contained, zero-external-CDN landing page in [`docs/`
 
 - **Publish to Freenet (Decentralized Web dApp)**:
   ```bash
-  npm run publish:freenet
-  # Or: freenet publish --contract-type webapp docs/
+  # First time only: create the signing key, then publish
+  fdev website init <key-name>
+  fdev website publish --key <key-name> docs/
+  # Every later update, same address
+  npm run publish:freenet -- --key <key-name>
   ```
+  Needs a running Freenet node and `fdev`, Freenet's developer tool. The address belongs to the key: back it up, because without it the site can never be updated.
 
 - **On the web**: [SporeFM](https://github.com/scobru/sporefm) builds this landing page and the browser listener from `main` and serves them at <https://sporefm.scobrudot.dev/spore/> and <https://sporefm.scobrudot.dev/listen/>. They update when the SporeFM image is rebuilt.
 
