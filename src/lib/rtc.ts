@@ -1,32 +1,17 @@
-// WebRTC backend selection. The webview's own RTCPeerConnection is used where it exists; where it
-// doesn't (WebKitGTK is built without WebRTC by default), a Rust implementation (src-tauri/src/rtc.rs)
-// stands in behind the same interface. The backend can also be forced in settings.
-// 'libp2p' (src/lib/libp2p.ts) connects peers that publish libp2p info without WebRTC, and uses the
-// 'auto' WebRTC choice for peers that don't, unless it is in onion-only mode.
+// How peers connect. libp2p (src/lib/libp2p.ts) comes first; WebRTC is the automatic fallback, for peers that
+// aren't on libp2p or can't be reached over it, unless libp2p is in onion-only mode. WebRTC is the webview's own
+// RTCPeerConnection where it exists; where it doesn't (WebKitGTK is built without WebRTC by default), a Rust
+// implementation (src-tauri/src/rtc.rs) stands in behind the same interface.
 import { Channel, invoke } from '@tauri-apps/api/core';
 
-export type RtcBackend = 'auto' | 'webview' | 'rust' | 'libp2p';
-const BACKEND_KEY = 'spore_rtc_backend';
+/** Set to "true" where there's no rtc-node to drive: the daemon's web page. Not in Settings; the e2e tests use it
+ * to stand in for peers that aren't on libp2p. */
+export const WEBRTC_ONLY_KEY = 'spore_webrtc_only';
 
-export const webviewHasWebRtc = (): boolean => typeof RTCPeerConnection !== 'undefined';
+const webviewHasWebRtc = (): boolean => typeof RTCPeerConnection !== 'undefined';
 
-export function getRtcBackend(): RtcBackend {
-  const stored = localStorage.getItem(BACKEND_KEY);
-  return stored === 'webview' || stored === 'rust' || stored === 'libp2p' ? stored : 'auto';
-}
-
-export function setRtcBackend(backend: RtcBackend): void {
-  localStorage.setItem(BACKEND_KEY, backend);
-}
-
-/** Whether new WebRTC connections will use the Rust backend. */
-export function usingRustRtc(): boolean {
-  const backend = getRtcBackend();
-  return backend === 'rust' || ((backend === 'auto' || backend === 'libp2p') && !webviewHasWebRtc());
-}
-
-/** Whether libp2p mode is on: peers in the libp2p directory are reached over libp2p. */
-export const usingLibp2p = (): boolean => getRtcBackend() === 'libp2p';
+/** Whether peers are reached over libp2p first (always, but for WEBRTC_ONLY_KEY). */
+export const usingLibp2p = (): boolean => localStorage.getItem(WEBRTC_ONLY_KEY) !== 'true';
 
 /** Where libp2p.ts keeps its settings. Here because the web listener bundles this file but not that one. */
 export const LIBP2P_SETTINGS_KEY = 'spore_libp2p_settings';
@@ -45,10 +30,7 @@ export function createPeerConnection(config: RTCConfiguration): RTCPeerConnectio
   if (webrtcBlocked()) {
     throw new Error("Can't connect over libp2p. Onion-only mode is on, so Spore doesn't use WebRTC, which would show your IP address");
   }
-  if (usingRustRtc()) return new RustPeerConnection(config) as unknown as RTCPeerConnection;
-  if (!webviewHasWebRtc()) {
-    throw new Error('WebRTC backend is set to "webview", but this webview has no WebRTC support');
-  }
+  if (!webviewHasWebRtc()) return new RustPeerConnection(config) as unknown as RTCPeerConnection;
   return new RTCPeerConnection(config);
 }
 
@@ -373,7 +355,7 @@ export class RustPeerConnection extends EventTarget {
   }
 }
 
-/** How a RustDataChannel reaches its Rust side (the WebRTC backend, or libp2p mode). */
+/** How a RustDataChannel reaches its Rust side (the WebRTC backend, or libp2p). */
 export interface ChannelTransport {
   send(channel: number, bytes: Uint8Array, isText: boolean): Promise<unknown>;
   close(channel: number): Promise<unknown>;

@@ -1,6 +1,5 @@
 import { FC, useEffect, useState } from 'react';
 import { Settings } from 'lucide-react';
-import { getRtcBackend, setRtcBackend, webviewHasWebRtc, RtcBackend } from '../lib/rtc';
 import { DEFAULT_LOCAL_NODE, getLibp2pSettings, libp2p, Libp2pInfo, Libp2pSettings, RuntimeUpdate, setLibp2pSettings } from '../lib/libp2p';
 import { Libp2pGraph } from './Libp2pGraph';
 
@@ -74,7 +73,7 @@ const RuntimeUpdateControls: FC<{ onUpdated: (info: Libp2pInfo) => void }> = ({ 
   );
 };
 
-/** libp2p mode options; saving restarts the app like the backend switch does. */
+/** libp2p options; saving restarts the app, so no connection keeps the old ones. */
 const Libp2pSection: FC = () => {
   const [settings, setSettings] = useState<Libp2pSettings>(getLibp2pSettings);
   const [relaysText, setRelaysText] = useState(settings.relays.join('\n'));
@@ -127,8 +126,13 @@ const Libp2pSection: FC = () => {
   );
 
   return (
-    <section className="max-w-xl bg-neutral-900/60 border border-neutral-800 rounded-md p-4 space-y-3 mt-4">
-      <h3 className="text-[11px] uppercase tracking-wider text-neutral-400 font-semibold">libp2p</h3>
+    <section className="max-w-xl bg-neutral-900/60 border border-neutral-800 rounded-md p-4 space-y-3">
+      <h3 className="text-[11px] uppercase tracking-wider text-neutral-400 font-semibold">Network (libp2p)</h3>
+      <p className="text-[11px] text-neutral-500 font-sans leading-relaxed">
+        Transfers and Spore Radio connect over libp2p: directly, through relays or over Tor. Peers that can't be
+        reached that way are reached over WebRTC, except in onion-only mode. Saving reloads the app, which interrupts
+        running transfers and broadcasts.
+      </p>
       <fieldset className="space-y-2">
         {choice('builtin', 'Use built-in node', 'Spore runs its own rtc-node, keeps it up to date, and stops it when it exits.')}
         {choice(
@@ -215,48 +219,12 @@ const Libp2pSection: FC = () => {
   );
 };
 
-export const SettingsView: FC = () => {
-  const hasWebviewRtc = webviewHasWebRtc();
-  const backend = getRtcBackend();
-
-  return (
-    <div className="flex-1 overflow-auto p-6 font-mono text-xs text-neutral-300">
-      <h2 className="flex items-center gap-2 text-sm font-semibold text-neutral-100 mb-6">
-        <Settings className="w-4 h-4 text-emerald-400" />
-        Settings
-      </h2>
-
-      <section className="max-w-xl bg-neutral-900/60 border border-neutral-800 rounded-md p-4 space-y-3">
-        <h3 className="text-[11px] uppercase tracking-wider text-neutral-400 font-semibold">Network</h3>
-        <label className="flex items-center justify-between gap-4">
-          <span>Connection backend</span>
-          <select
-            value={backend}
-            onChange={(e) => {
-              setRtcBackend(e.target.value as RtcBackend);
-              // Connections are made with the backend that was active when they opened; restart cleanly.
-              window.location.reload();
-            }}
-            className={inputClass}
-          >
-            <option value="auto">Auto (currently {hasWebviewRtc ? 'webview' : 'Rust'} WebRTC)</option>
-            <option value="webview" disabled={!hasWebviewRtc}>
-              Webview WebRTC{hasWebviewRtc ? '' : ' (not available in this webview)'}
-            </option>
-            <option value="rust">Rust WebRTC (built-in)</option>
-            <option value="libp2p">libp2p (experimental)</option>
-          </select>
-        </label>
-        <p className="text-[11px] text-neutral-500 font-sans leading-relaxed">
-          Used for P2P transfers and Spore Radio. <b>Auto</b> uses the webview's own WebRTC when it has one and the
-          built-in Rust implementation otherwise (e.g. on Linux, where WebKitGTK ships without WebRTC). Both work with
-          peers on the other one. <b>libp2p</b> connects to other libp2p peers directly, through relays or over Tor,
-          with no STUN or TURN servers; peers without it are still reached over WebRTC, except in onion-only mode. Changing this reloads the app,
-          which interrupts running transfers and broadcasts.
-        </p>
-      </section>
-
-      {backend === 'libp2p' && <Libp2pSection />}
-    </div>
-  );
-};
+export const SettingsView: FC = () => (
+  <div className="flex-1 overflow-auto p-6 font-mono text-xs text-neutral-300">
+    <h2 className="flex items-center gap-2 text-sm font-semibold text-neutral-100 mb-6">
+      <Settings className="w-4 h-4 text-emerald-400" />
+      Settings
+    </h2>
+    <Libp2pSection />
+  </div>
+);

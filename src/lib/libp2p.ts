@@ -1,4 +1,4 @@
-// libp2p mode: Spore runs rtc-node (free-network/libp2p-rtc; src-tauri/src/rtc_node.rs fetches and
+// Spore runs rtc-node (free-network/libp2p-rtc; src-tauri/src/rtc_node.rs fetches and
 // starts it) and drives it over its WebSocket. Peers find each other by libp2p PeerId; a hint (their
 // signed addresses) speeds that up. Channels look like RTCDataChannels to the rest of the app.
 // Radio is Opus, en/decoded in Rust: published once through a relay, which copies it to every
@@ -17,6 +17,8 @@ const P2P_PROTOCOL = '/spore/p2p/1';
 const RADIO_RELAYS = 2;
 /** How long starting a broadcast waits for a relay to take the stream. */
 const PUBLISH_WAIT_MS = 10_000;
+/** How long a connection waits for rtc-node to start (the first time, it's downloaded) before WebRTC is used. */
+const NODE_WAIT_MS = 20_000;
 
 export interface Libp2pSettings {
   /** `builtin`: Spore runs (and updates) its own rtc-node. `local`: an rtc-node already running
@@ -295,6 +297,14 @@ class Libp2pLink {
     return (await this.started!).node;
   }
 
+  /** The node, or an error if it isn't up soon: it may still be downloading, and WebRTC can take over. */
+  private nodeSoon(): Promise<RtcNode> {
+    return Promise.race([
+      this.node(),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("rtc-node isn't up yet")), NODE_WAIT_MS)),
+    ]);
+  }
+
   async stop(): Promise<void> {
     const started = this.started;
     this.started = null;
@@ -342,7 +352,7 @@ class Libp2pLink {
 
   /** Opens a channel to `peer` (a libp2p PeerId); `hint` is optional. */
   async connect(peer: string, hint: string | undefined, label: string): Promise<RTCDataChannel> {
-    const channel = await (await this.node()).open(peer, P2P_PROTOCOL, { hint });
+    const channel = await (await this.nodeSoon()).open(peer, P2P_PROTOCOL, { hint });
     await channel.write(label);
     return this.adopt(channel, label);
   }
@@ -386,6 +396,7 @@ class Libp2pLink {
   /** The station's invite: anyone with it can tune in, each with a ticket of their own. */
   async stationInvite(): Promise<string> {
     if (!this.broadcast) throw new Error('Not broadcasting');
+    await this.nodeSoon();
     await this.broadcast.ready;
     const { peerId } = await this.start();
     return encodeLibp2pInvite(peerId, await this.hint, this.broadcast?.stream?.ticket ?? null);
@@ -671,7 +682,7 @@ class Libp2pLink {
       }
     };
 
-    const node = await this.node().catch((err) => {
+    const node = await this.nodeSoon().catch((err) => {
       this.stopPlayer();
       throw err;
     });
@@ -768,7 +779,6 @@ class Libp2pLink {
 
 export const libp2p = new Libp2pLink();
 
-// Switching backend reloads only the webview; rtc-node, a Rust-side child process, outlives it.
-// Outside libp2p mode, stop one left over from before the switch (lp2p: radio invites restart it).
-// Not in libp2p mode, or using a local node: Spore's own node (left from before a reload) stops.
+// Saving settings reloads only the webview; rtc-node, a Rust-side child process, outlives it.
+// With a local node, Spore's own (left from before the reload) stops.
 if (!usingLibp2p() || usingLocalNode()) void invoke('rtc_node_stop').catch((err) => console.warn('[libp2p] stopping rtc-node failed:', err));

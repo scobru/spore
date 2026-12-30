@@ -17,8 +17,8 @@ export default {
   timeoutMs: 180_000,
   async run(run) {
     const { a, b } = run.instances;
-    await setup(run, a, { backend: "auto" });
-    await setup(run, b, { backend: "auto" });
+    await setup(run, a, { webrtcOnly: true });
+    await setup(run, b, { webrtcOnly: true });
     await say(a, "hello from a");
     await tab(b, "Chat");
     await b.page.waitFor(logHas(a.username, "hello from a"), { timeoutMs: 60_000, what: "B to read A's message" });

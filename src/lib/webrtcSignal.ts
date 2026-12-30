@@ -5,7 +5,7 @@
 //
 // shortcut: STUN-only (stun.l.google.com), no TURN relay, so a connection between two peers both behind
 // symmetric NAT can fail to establish. Upgrade: add a TURN server to RTC_CONFIG when that happens often.
-import { createPeerConnection, usingLibp2p } from "./rtc";
+import { createPeerConnection, usingLibp2p, webrtcBlocked } from "./rtc";
 import { libp2p } from "./libp2p";
 import { decodeLibp2pInvite, isLibp2pInvite, normalizeRadioMeta, parseRadioMetaJson, type RadioMeta } from "./libp2pRadio";
 
@@ -29,8 +29,8 @@ export function sendRadioMeta(pc: RTCPeerConnection, meta: RadioMeta): void {
   }
 }
 
-// In libp2p mode an invite is "lp2p:" + the broadcaster's PeerId and addresses: listeners dial it
-// directly, so there's no answer code. Any lp2p: invite is joined over libp2p, whatever the backend.
+// Over libp2p an invite is "lp2p:" + the broadcaster's PeerId and addresses: listeners dial it
+// directly, so there's no answer code.
 
 /** Whether the broadcaster needs the listener's answer code to finish connecting. */
 export const inviteNeedsAnswer = (inviteCode: string): boolean => !isLibp2pInvite(inviteCode);
@@ -66,10 +66,18 @@ function waitIceGatheringComplete(pc: RTCPeerConnection): Promise<void> {
 }
 
 /** Broadcaster side: start one connection for one listener, offering `stream` (see captureBroadcastStream).
- *  In libp2p mode it's the station's invite instead, for any number of listeners, and no `pc`: they
- *  show up through `libp2p.onRadioListener`, and the broadcast must be acquired already. */
-export async function createRadioOffer(stream: MediaStream): Promise<{ pc: RTCPeerConnection | null; inviteCode: string }> {
-  if (usingLibp2p()) return { pc: null, inviteCode: await libp2p.stationInvite() };
+ *  Over libp2p it's the station's invite instead, for any number of listeners, and no `pc`: they
+ *  show up through `libp2p.onRadioListener`, and the broadcast must be acquired already. If our libp2p
+ *  isn't working, or the listener asked for `webrtc`, it's a WebRTC offer. */
+export async function createRadioOffer(stream: MediaStream, webrtc = false): Promise<{ pc: RTCPeerConnection | null; inviteCode: string }> {
+  if (usingLibp2p() && !webrtc) {
+    try {
+      return { pc: null, inviteCode: await libp2p.stationInvite() };
+    } catch (err) {
+      if (webrtcBlocked()) throw err;
+      console.warn("[radio] no libp2p invite; offering WebRTC:", err);
+    }
+  }
   const pc = createPeerConnection(RTC_CONFIG);
   for (const track of stream.getTracks()) pc.addTrack(track, stream);
   const dc = pc.createDataChannel(RADIO_META_CHANNEL, { ordered: true });

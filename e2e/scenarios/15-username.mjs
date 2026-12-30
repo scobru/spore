@@ -25,8 +25,8 @@ export default {
   timeoutMs: 300_000,
   async run(run) {
     const { a, b } = run.instances;
-    await setup(run, a, { backend: "auto", username: "me_sovereign" }); // what old versions stored for "no username"
-    await setup(run, b, { backend: "auto" });
+    await setup(run, a, { webrtcOnly: true, username: "me_sovereign" }); // what old versions stored for "no username"
+    await setup(run, b, { webrtcOnly: true });
     const unnamed = `user_${(await a.page.eval("localStorage.getItem('spore_p2p_peer_id')")).slice(-6)}`;
     assert.equal(await a.page.eval("document.querySelector('input[aria-label=Username]').value"), unnamed, "A sees its own default name");
     const names = await waitOnline(b, unnamed, 90_000);

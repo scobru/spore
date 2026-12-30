@@ -105,7 +105,7 @@ export function parseRadioMessage(message: Uint8Array): { audio: Uint8Array } | 
   return meta ? { meta } : null;
 }
 
-/** Radio invite codes for libp2p mode: one per station, no answer code needed. `v: 2` says the
+/** Radio invite codes over libp2p: one per station, no answer code needed. `v: 2` says the
  * broadcaster speaks radio/2. `stream2`, the relayed stream's ticket (radio/2 messages), is
  * optional: without it, listeners dial the broadcaster. Older Spore reads only `stream` (bare
  * Opus), so it never sees `stream2` and tunes in directly on radio/1. `stream` and `ticket` are only in invites from an older Spore; `ticket`

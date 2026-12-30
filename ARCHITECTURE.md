@@ -11,8 +11,8 @@ Freenet is how peers **find** each other; WebRTC or libp2p-rtc is how they **tal
 | Piece | Its job in Spore | Without it |
 | :--- | :--- | :--- |
 | **Freenet** (a node you run, `127.0.0.1:7509`) | The shared notice board: who is online, what each peer shares, the #lobby chat, radio rooms, and the messages two peers exchange to set up a connection. | No search, downloads, lobby or `spore:radio:` links. Radio still works through invite codes. |
-| **WebRTC** (default) | The direct line between two peers, for files and radio. Uses the webview's own WebRTC, or a Rust one built into Spore where the webview has none (Linux). | Needs libp2p mode, and only reaches peers that use it too. |
-| **libp2p-rtc** (experimental, *Settings → Network*) | Another line between peers. It can also go through a relay or Tor when a direct connection fails, and one relay can carry a radio broadcast to many listeners. Spore downloads and runs it as a separate program, `rtc-node`. | Nothing changes: it's off by default. |
+| **WebRTC** (fallback) | A direct line between two peers, for when libp2p doesn't connect them. Uses the webview's own WebRTC, or a Rust one built into Spore where the webview has none (Linux). | Only peers on libp2p can be reached. |
+| **libp2p-rtc** (default) | The line between two peers, for files and radio. It can also go through a relay or Tor when a direct connection fails, and one relay can carry a radio broadcast to many listeners. Spore downloads and runs it as a separate program, `rtc-node`. | WebRTC takes over: direct connections only. |
 | **Tauri + Rust** | The desktop app: scans folders, reads tags, hashes, reads and writes files. | – |
 | **React** | The interface. The peer-to-peer logic runs here too (`src/lib/`). | – |
 | **BLAKE3** | Each file's fingerprint: the name it is requested by, and the check that the download arrived intact. | – |
@@ -20,7 +20,7 @@ Freenet is how peers **find** each other; WebRTC or libp2p-rtc is how they **tal
 **What happens when you download a track:**
 
 1. The other peer published its list of tracks on Freenet. Spore fetched it, and your search runs on your own computer over the lists it fetched.
-2. Spore opens a connection to that peer. Over WebRTC, the two sides swap an offer and an answer through Freenet, with a public STUN server (Google's) telling each its public address. Over libp2p, Spore dials the peer ID and addresses from the peer's Freenet entry.
+2. Spore opens a connection to that peer, over libp2p if it can. Over WebRTC, the two sides swap an offer and an answer through Freenet, with a public STUN server (Google's) telling each its public address. Over libp2p, Spore dials the peer ID and addresses from the peer's Freenet entry.
 3. Spore asks for the file by its BLAKE3 hash, and the peer sends it over that connection in 32 KB chunks.
 4. Spore checks the hash of the complete file, then moves it into your download folder.
 
@@ -162,14 +162,15 @@ Spore separates **Catalog Discovery** from **Data Transfer**: the first goes thr
 
 Both modes carry the same messages (`src/lib/freenetP2p.ts`): `request_file` with a BLAKE3 hash and an offset to resume from, then binary frames of 32 KB, then `file_done`. The receiver checks the whole file's hash; a mismatch starts it over. At most 3 downloads run at once per peer.
 
-#### WebRTC (default, `src/lib/rtc.ts`)
+#### WebRTC (fallback, `src/lib/rtc.ts`)
+- **When**: the peer has no libp2p info, dialling it failed, or our rtc-node isn't up within 20 s. The daemon's web page has no rtc-node, so it's always on WebRTC (`spore_webrtc_only` in localStorage). There's no setting for it.
 - **Signaling**: one SDP offer and one answer, with every ICE candidate included, exchanged through the directory contract.
 - **Data Transfer**: a binary `RTCDataChannel`, encrypted by WebRTC itself (DTLS).
 - **Backends**: the webview's `RTCPeerConnection`, or webrtc-rs (`src-tauri/src/rtc.rs`) where there is none. They work with each other.
 - **NAT**: STUN only (`stun.l.google.com`), no TURN relay, so two peers behind strict NATs may fail to connect.
 - **Privacy Note**: the peer sees your IP address. So can anyone reading the directory contract while the offer or answer is in it, since ICE candidates contain addresses and are not encrypted. A system-wide VPN hides it.
 
-#### libp2p (opt-in, `src/lib/libp2p.ts` + `src-tauri/src/rtc_node.rs`)
+#### libp2p (default, `src/lib/libp2p.ts` + `src-tauri/src/rtc_node.rs`)
 - Built on [libp2p-rtc](https://github.com/free-network/libp2p-rtc): direct connections, NAT hole punching, relays metered by signed byte receipts (repayable with proof-of-work), and a Tor fallback with an onion-only privacy mode.
 - **Discovery**: each peer's directory entry (`PeerInfo.libp2p` in `p2p-contract`) carries its libp2p PeerId and addresses; peers dial each other directly, with no offer/answer round trip. Peers without libp2p info, or that can't be reached over libp2p, are reached over WebRTC (except in onion-only mode). The directory lookup needs Freenet, so only radio works without a node (through `lp2p:` invites).
 - **Onion-only turns WebRTC off**, because its ICE candidates reveal the IP address: `createPeerConnection` (`src/lib/rtc.ts`), which every WebRTC connection goes through, refuses, and offers from other peers go unanswered. Peers that aren't on libp2p are out of reach in this mode. Plain web requests (the SporeFM hub, stream URLs, rtc-node updates) are not routed over Tor.
@@ -181,8 +182,8 @@ Both modes carry the same messages (`src/lib/freenetP2p.ts`): `request_file` wit
 
 ### 4.3 Spore Radio (`radio-contract` + WebRTC)
 - **Contract (`radio-contract/src/lib.rs` -> `src/wasm/radio_contract.wasm`)**: Keyed by UTF-8 `roomId` (e.g. `sp-...`). Holds `StationInfo` (`station_name`, `genre`, `dj_name`, `now_playing`, `live`, `ts`) and a bounded map of up to 16 `SignalEntry` records (`listener_id`, `joined_at`, `offer`, `answer`, `ts`) with a monotonic lattice merge (`join -> offer -> answer`).
-- **Broadcaster (`FreenetRadioBroadcaster` in `src/lib/freenetRadio.ts`)**: Publishes/subscribes to the room contract over `ws://127.0.0.1:7509/v1/contract/command`, automatically creates WebRTC offers (`createRadioOffer`) for joining listeners, and completes handshakes when answers arrive.
-- **Listener (`FreenetRadioListener` in `src/lib/freenetRadio.ts`)**: Joins by `spore:radio:<roomId>`, posts a `SignalEntry`, automatically answers the broadcaster's offer (`joinRadioOffer`), and plays the incoming peer-to-peer `MediaStream` in `<audio>`.
+- **Broadcaster (`FreenetRadioBroadcaster` in `src/lib/freenetRadio.ts`)**: Publishes/subscribes to the room contract over `ws://127.0.0.1:7509/v1/contract/command`, answers each joining listener (`createRadioOffer`) with the station's libp2p invite, or with a WebRTC offer if its own libp2p isn't working or the listener id starts with `webrtc-`, and completes WebRTC handshakes when answers arrive.
+- **Listener (`FreenetRadioListener` in `src/lib/freenetRadio.ts`)**: Joins by `spore:radio:<roomId>`, posts a `SignalEntry`, automatically answers the broadcaster's offer (`joinRadioOffer`), and plays the incoming peer-to-peer `MediaStream` in `<audio>`. If libp2p fails, it joins again with a `webrtc-` id to ask for WebRTC.
 
 ### 4.4 Lobby (`lobby-contract` + `ChatView`)
 - **Contract (`lobby-contract/src/lib.rs` -> `src/wasm/lobby_contract.wasm`)**: One global instance keyed by `spore-lobby-v1`. Holds immutable `ChatMessage`s (newest 200 kept, text <= 500 bytes) and one `PublicStation` per peer (newest `ts` wins; empty `link` = off air). Separate from the directory contract so changing it never re-keys the directory.

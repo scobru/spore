@@ -12,7 +12,7 @@ export interface HubStation {
   now_playing: string;
   /** `spore:radio:<room>`, for listeners with Spore. */
   link: string;
-  /** `lp2p:` invite for browser listeners; empty outside libp2p mode. */
+  /** `lp2p:` invite for browser listeners; empty if libp2p isn't working. */
   invite: string;
 }
 
