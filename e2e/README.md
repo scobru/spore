@@ -27,6 +27,7 @@ nix develop .#e2e -c node e2e/run.mjs --list    # --only a,b · --skip a,b · --
 | local-playback | a track from A's own library comes out of its speakers at the right frequency, and pause silences it; CI also runs it on the AppImage |
 | onion-only | B in onion-only mode opens no WebRTC connection: downloading from A, being downloaded from, joining by a WebRTC invite; B is told why |
 | radio-webrtc-fallback | the listener's rtc-node, then the broadcaster's, doesn't run: B still hears A, over WebRTC |
+| username | A without a username, and an old client's `me_sovereign`, show up under a name of their own; A picks one and B sees it at the next sync |
 
 ## Not covered
 
