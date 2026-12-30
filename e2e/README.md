@@ -26,6 +26,7 @@ nix develop .#e2e -c node e2e/run.mjs --list    # --only a,b · --skip a,b · --
 | daemon | `spore --daemon` with no display: B finds its tracks and downloads one over WebRTC and one over libp2p; its web API refuses a wrong password and other origins, and downloads B's track onto the daemon's disk |
 | local-playback | a track from A's own library comes out of its speakers at the right frequency, and pause silences it; CI also runs it on the AppImage |
 | onion-only | B in onion-only mode opens no WebRTC connection: downloading from A, being downloaded from, joining by a WebRTC invite; B is told why |
+| username | A without a username, and an old client's `me_sovereign`, show up under a name of their own; A picks one and B sees it at the next sync |
 
 ## Not covered
 
