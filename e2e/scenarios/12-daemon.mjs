@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeMusic } from "../lib/fixtures.mjs";
 import { appBinary, childEnv, freePort, waitPort } from "../lib/harness.mjs";
-import { downloadFrom, publishCatalog, scanMusic, setup } from "../lib/spore.mjs";
+import { downloadFrom, publishCatalog, scanMusic, setup, tab } from "../lib/spore.mjs";
 import { rtcNodeBinary } from "../lib/tools.mjs";
 
 const PASSWORD = "e2e password";
@@ -89,6 +89,8 @@ export default {
       await setup(run, b);
       await download(b, daemon.tracks[1]);
       assert.ok(!b.consoleHas(/libp2p connection to .* failed; trying WebRTC/), "the second download went over libp2p");
+      // Logged once B says it has the file.
+      for (const t of daemon.tracks.slice(0, 2)) await until(`the daemon hearing that B has "${t.title}"`, 10_000, () => new RegExp(`\\] sent .*${path.basename(t.path)}`).test(daemon.log()));
 
       const page = await (await fetch(daemon.url)).text();
       assert.match(page, /<div id="root"/, "the web UI is Spore's frontend");
@@ -102,6 +104,8 @@ export default {
       await invoke("daemon_download", { id: "dl-e2e", peerId, peerUser: b.username, track: { ...track, path: "" } });
       const saved = await until("the daemon's download", 120_000, () => fs.existsSync(daemon.downloads) && findFile(daemon.downloads, path.basename(wanted.path)));
       assert.equal(sha256(path.join(daemon.downloads, saved)), wanted.sha256, "the daemon's copy is B's file");
+      await tab(b, "Transfers");
+      await b.page.waitFor(`[...document.querySelectorAll('tr')].some((r) => r.textContent.includes(${JSON.stringify(wanted.title)}) && r.textContent.includes('completed'))`, { timeoutMs: 10_000, what: "B hearing that the daemon has its file" });
     } finally {
       await daemon.stop();
     }

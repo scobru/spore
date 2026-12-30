@@ -1,10 +1,11 @@
 // A publishes its catalog on the Freenet testnet; B syncs, finds A's track by title and downloads it from A over
-// libp2p. The file B saves is byte for byte A's, and A sends no faster than B writes.
+// libp2p. The file B saves is byte for byte A's, and A sends no faster than B writes. A lists an upload as completed only
+// once B has the file, and as failed when B doesn't get it.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { scanMusic, setup, tab } from "../lib/spore.mjs";
+import { downloadFrom, scanMusic, setup, tab } from "../lib/spore.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -74,5 +75,39 @@ export default {
     assert.ok(writes.total > 100, `the download came in chunks B wrote slowly (${writes.total})`);
     assert.ok(writes.most <= 16, `A waited for B: at most a window of chunks was in B's page at once (${writes.most} of ${writes.total})`);
     assert.ok(!b.consoleHas(/libp2p connection to .* failed; trying WebRTC/), "the download went over libp2p, not the WebRTC fallback");
+
+    const status = (inst, title, status) =>
+      inst.page.waitFor(`[...document.querySelectorAll('tr')].some((r) => r.textContent.includes(${JSON.stringify(title)}) && [...r.querySelectorAll('span')].some((s) => s.textContent.trim() === '${status}'))`, {
+        timeoutMs: 90_000,
+        what: `${inst.name}'s transfer of "${title}" to be ${status}`,
+      });
+    await tab(a, "Transfers");
+    await status(a, wanted.title, "completed");
+
+    // B can't write one: A must hear that it failed, though all of it may have been sent.
+    const [unsaved, , edited] = tracks;
+    await b.page.eval(`(() => {
+      const fetch = window.fetch.bind(window);
+      window.__e2eFetch = window.fetch;
+      window.fetch = async (url, ...rest) => {
+        if (!String(url).endsWith("/write_file_chunk")) return fetch(url, ...rest);
+        return new Response('"disk full"', { status: 200, headers: { "Tauri-Response": "error", "Content-Type": "application/json" } });
+      };
+    })()`);
+    await downloadFrom(b, a.username, unsaved);
+    await a.ui.waitText("The peer couldn't save it", { timeoutMs: 60_000 });
+    await tab(b, "Transfers");
+    await status(b, unsaved.title, "failed");
+    await status(a, unsaved.title, "failed");
+    a.shot("upload-failed");
+    await b.page.eval("window.fetch = window.__e2eFetch");
+
+    // A's file is edited after the scan: both hear why it can't be had.
+    fs.appendFileSync(edited.path, "edited");
+    await downloadFrom(b, a.username, edited);
+    await tab(b, "Transfers");
+    await status(b, edited.title, "failed");
+    await status(a, edited.title, "failed");
+    for (const inst of [a, b]) await inst.ui.waitText("The file changed since it was shared");
   },
 };

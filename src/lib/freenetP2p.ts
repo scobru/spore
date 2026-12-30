@@ -549,6 +549,22 @@ export const MAX_DOWNLOAD_RETRIES = 3;
 export const MAX_DOWNLOADS_PER_PEER = 3;
 const retryDelayMs = (attempt: number) => 2000 * 2 ** (attempt - 1); // 2s, 4s, 8s
 
+/** What a peer says about a transfer: a JSON text message. */
+interface ControlMessage {
+  type: string;
+  transferId?: string;
+  blake3_hash?: string;
+  offset?: number;
+  error?: string;
+  /** In `request_file`: the receiver sends a `file_result` when it's done. Spore up to 0.7.4 doesn't. */
+  confirms?: boolean;
+  /** In `file_error`: asking again can't help. */
+  fatal?: boolean;
+}
+
+/** Both sides show this one. */
+const FILE_CHANGED = "The file changed since it was shared: its owner has to scan the folder and publish the catalog again";
+
 export interface UploadEventCallbacks {
   onUploadStart: (transferId: string, peerUser: string, peerId: string, track: Track) => void;
   onUploadProgress: (transferId: string, transferredBytes: number, speedBps: number, etaSecs: number) => void;
@@ -568,6 +584,8 @@ interface ActiveDownload {
   receivedBytes: number;
   lastTickTime: number;
   lastTickBytes: number;
+  /** What we have can't be trusted: the next attempt starts from zero. */
+  restart: boolean;
   /** Settles when every chunk received so far is on disk. */
   writing: Promise<void>;
   paused: boolean;
@@ -601,7 +619,8 @@ export class FreenetP2pNode {
     }
   >();
   private activeDownloads = new Map<string, ActiveDownload>();
-  private cancelledUploads = new Set<string>();
+  /** Uploads being sent or waiting for the peer's result. One taken out, or replaced by a new request, stops. */
+  private uploads = new Map<string, { peer: string; dc: RTCDataChannel }>();
 
   async start(
     myPeerId: string,
@@ -818,7 +837,10 @@ export class FreenetP2pNode {
     dc.binaryType = "arraybuffer";
     this.peerChannels.set(remotePeerId, { pc, dc });
 
-    dc.onclose = () => {
+    const gone = () => {
+      for (const [id, upload] of this.uploads) {
+        if (upload.dc === dc) this.failUpload(id, "Peer connection closed before the download finished");
+      }
       const cur = this.peerChannels.get(remotePeerId);
       if (cur?.dc !== dc) return;
       this.peerChannels.delete(remotePeerId);
@@ -827,19 +849,19 @@ export class FreenetP2pNode {
         if (dl.started && dl.targetPeerId === remotePeerId) this.failDownload(dl.transferId, "Peer connection closed");
       }
     };
+    dc.onclose = gone;
+    // A message that didn't go out leaves a hole in what the peer gets: the channel is no use any more.
+    dc.onerror = () => {
+      dc.close();
+      gone();
+    };
 
     // A chunk's promise is returned: over libp2p the peer sends the next ones only as these are
     // written, instead of as fast as the network takes them (they'd pile up in memory).
     dc.onmessage = (ev) => {
       if (typeof ev.data === "string") {
         try {
-          const msg = JSON.parse(ev.data) as {
-            type: string;
-            transferId?: string;
-            blake3_hash?: string;
-            offset?: number;
-            error?: string;
-          };
+          const msg = JSON.parse(ev.data) as ControlMessage;
           void this.handleControlMessage(remotePeerId, dc, msg);
         } catch {}
       } else if (ev.data instanceof ArrayBuffer) {
@@ -851,7 +873,7 @@ export class FreenetP2pNode {
   private async handleControlMessage(
     remotePeerId: string,
     dc: RTCDataChannel,
-    msg: { type: string; transferId?: string; blake3_hash?: string; offset?: number; error?: string }
+    msg: ControlMessage
   ) {
     if (msg.type === "request_file" && msg.transferId && msg.blake3_hash) {
       const track = this.getShares().find((t) => t.blake3_hash === msg.blake3_hash);
@@ -859,31 +881,54 @@ export class FreenetP2pNode {
         dc.send(JSON.stringify({ type: "file_error", transferId: msg.transferId, error: "Track not found on peer" }));
         return;
       }
-      void this.streamFileToPeer(dc, msg.transferId, remotePeerId, track, msg.offset || 0);
-    } else if (msg.type === "cancel_file" && msg.transferId) {
-      this.cancelledUploads.add(msg.transferId);
+      void this.streamFileToPeer(dc, msg.transferId, remotePeerId, track, msg.offset || 0, !!msg.confirms);
+    } else if ((msg.type === "cancel_file" || msg.type === "file_result") && msg.transferId) {
+      if (this.uploads.get(msg.transferId)?.peer !== remotePeerId) return;
+      if (msg.type === "cancel_file") {
+        this.failUpload(msg.transferId, "Cancelled by the peer");
+      } else if (msg.error) {
+        this.failUpload(msg.transferId, `The peer couldn't save it: ${msg.error}`);
+      } else {
+        this.uploads.delete(msg.transferId);
+        this.uploadCallbacks?.onUploadComplete(msg.transferId);
+      }
     } else if (msg.type === "file_done" && msg.transferId) {
       const dl = this.activeDownloads.get(msg.transferId);
-      if (!dl || dl.cancelled) return;
+      // With a retry pending, this is the end of the attempt that failed.
+      if (!dl || dl.cancelled || dl.retryTimer) return;
       // The last chunks may still be on their way to disk: hashed without them, the file is "corrupt".
       await dl.writing;
-      if (dl.cancelled) return;
+      if (dl.cancelled || dl.retryTimer || this.activeDownloads.get(msg.transferId) !== dl) return;
       try {
         const finalPath = await invoke<string>("finalize_download", {
           destDir: dl.destDir,
           filename: relPath(dl.track),
           expectedBlake3: dl.track.blake3_hash,
         });
+        this.sendControl(dc, { type: "file_result", transferId: msg.transferId });
         this.endDownload(dl);
         dl.callbacks.onComplete(finalPath);
       } catch (err) {
         // Hash mismatch or missing .part: the partial data can't be trusted, start over.
-        this.failDownload(msg.transferId, err instanceof Error ? err.message : String(err), { restartFromZero: true });
+        const error = err instanceof Error ? err.message : String(err);
+        this.sendControl(dc, { type: "file_result", transferId: msg.transferId, error });
+        this.failDownload(msg.transferId, error, { restartFromZero: true });
       }
     } else if (msg.type === "file_error" && msg.transferId) {
       const error = msg.error || "Remote peer failed to send file";
-      this.failDownload(msg.transferId, error, { fatal: error === "Track not found on peer" });
+      this.failDownload(msg.transferId, error, { fatal: msg.fatal || error === "Track not found on peer" });
     }
+  }
+
+  /** Sends if the channel still takes it; if not, its closing tells the peer. */
+  private sendControl(dc: RTCDataChannel | undefined, msg: ControlMessage): void {
+    try {
+      dc?.send(JSON.stringify(msg));
+    } catch {}
+  }
+
+  private failUpload(transferId: string, err: string): void {
+    if (this.uploads.delete(transferId)) this.uploadCallbacks?.onUploadError(transferId, err);
   }
 
   private async streamFileToPeer(
@@ -891,9 +936,12 @@ export class FreenetP2pNode {
     transferId: string,
     remotePeerId: string,
     track: Track,
-    startOffset: number
+    startOffset: number,
+    confirms: boolean
   ) {
-    this.cancelledUploads.delete(transferId);
+    const upload = { peer: remotePeerId, dc };
+    this.uploads.set(transferId, upload);
+    const running = () => !this.stopped && this.uploads.get(transferId) === upload;
     this.uploadCallbacks?.onUploadStart(transferId, remotePeerId, remotePeerId, track);
 
     let offset = startOffset;
@@ -902,10 +950,16 @@ export class FreenetP2pNode {
     let lastBytes = offset;
 
     try {
+      // Edited since the scan (tags, say), it can't match the hash the peer checks: don't send it all for nothing.
+      if ((await invoke<string>("compute_file_hash", { filePath: track.path })) !== track.blake3_hash) {
+        if (!running()) return;
+        this.sendControl(dc, { type: "file_error", transferId, error: FILE_CHANGED, fatal: true });
+        this.failUpload(transferId, FILE_CHANGED);
+        return;
+      }
+
       while (offset < total) {
-        if (this.stopped || dc.readyState !== "open" || this.cancelledUploads.has(transferId)) {
-          return;
-        }
+        if (!running()) return;
 
         if (dc.bufferedAmount > MAX_BUFFERED_AMOUNT) {
           await new Promise((r) => setTimeout(r, 20));
@@ -915,6 +969,7 @@ export class FreenetP2pNode {
         const chunkU8 = new Uint8Array(
           await invoke<ArrayBuffer>("read_file_chunk", { filePath: track.path, offset, length: CHUNK_SIZE })
         );
+        if (!running()) return;
         if (chunkU8.byteLength === 0) break;
 
         dc.send(encodeChunkFrame(transferId, offset, chunkU8));
@@ -931,14 +986,18 @@ export class FreenetP2pNode {
         }
       }
 
+      if (!running()) return;
       dc.send(JSON.stringify({ type: "file_done", transferId, blake3_hash: track.blake3_hash }));
-      this.uploadCallbacks?.onUploadComplete(transferId);
+      // Sent isn't saved: it's complete when the peer says so (`file_result`). Older ones never do.
+      if (!confirms) {
+        this.uploads.delete(transferId);
+        this.uploadCallbacks?.onUploadComplete(transferId);
+      }
     } catch (err) {
+      if (!running()) return;
       const msg = err instanceof Error ? err.message : String(err);
-      try {
-        dc.send(JSON.stringify({ type: "file_error", transferId, error: msg }));
-      } catch {}
-      this.uploadCallbacks?.onUploadError(transferId, msg);
+      this.sendControl(dc, { type: "file_error", transferId, error: msg });
+      this.failUpload(transferId, msg);
     }
   }
 
@@ -951,8 +1010,9 @@ export class FreenetP2pNode {
   }
 
   private async writeChunk(dl: ActiveDownload, offset: number, chunk: Uint8Array) {
-    if (dl.cancelled) return;
     const { transferId } = dl;
+    // Chunks still coming from an attempt that failed, or past one that's missing: writing them would hide the hole.
+    if (dl.cancelled || dl.retryTimer || this.activeDownloads.get(transferId) !== dl || offset > dl.receivedBytes) return;
     try {
       // Raw bytes, `u32 BE head length | JSON head | chunk`: as an argument the chunk would go as
       // a JSON array of numbers, several times its size and slow to build and parse.
@@ -975,7 +1035,11 @@ export class FreenetP2pNode {
         dl.lastTickBytes = dl.receivedBytes;
       }
     } catch (err) {
-      this.failDownload(transferId, err instanceof Error ? err.message : String(err));
+      const error = err instanceof Error ? err.message : String(err);
+      const dc = this.peerChannels.get(dl.targetPeerId)?.dc;
+      this.sendControl(dc, { type: "file_result", transferId, error });
+      this.sendControl(dc, { type: "cancel_file", transferId }); // stops older peers, which don't know file_result
+      this.failDownload(transferId, error);
     }
   }
 
@@ -1089,6 +1153,7 @@ export class FreenetP2pNode {
       receivedBytes: resumeFrom,
       lastTickTime: performance.now(),
       lastTickBytes: resumeFrom,
+      restart: false,
       writing: Promise.resolve(),
       paused: false,
       cancelled: false,
@@ -1118,6 +1183,7 @@ export class FreenetP2pNode {
 
   /** The download is over (done, failed or cancelled): its slot goes to the next one. */
   private endDownload(dl: ActiveDownload): void {
+    clearTimeout(dl.retryTimer);
     this.activeDownloads.delete(dl.transferId);
     void this.startWaiting(dl.targetPeerId);
   }
@@ -1132,6 +1198,7 @@ export class FreenetP2pNode {
           transferId: dl.transferId,
           blake3_hash: dl.track.blake3_hash,
           offset: dl.receivedBytes,
+          confirms: true,
         })
       );
     } catch (err) {
@@ -1146,6 +1213,7 @@ export class FreenetP2pNode {
     opts: { fatal?: boolean; restartFromZero?: boolean } = {}
   ): void {
     const dl = this.activeDownloads.get(transferId);
+    if (dl && opts.restartFromZero) dl.restart = true;
     // A retry is already pending (e.g. channel close right after a chunk error): one failure, one retry.
     if (!dl || dl.cancelled || dl.retryTimer) return;
 
@@ -1159,7 +1227,8 @@ export class FreenetP2pNode {
     const delayMs = retryDelayMs(dl.attempt);
     dl.callbacks.onRetry(dl.attempt, MAX_DOWNLOAD_RETRIES, delayMs, err);
     dl.retryTimer = setTimeout(async () => {
-      if (opts.restartFromZero) {
+      if (dl.restart) {
+        dl.restart = false;
         dl.receivedBytes = 0;
         dl.lastTickBytes = 0;
         try {

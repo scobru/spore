@@ -229,7 +229,7 @@ export function App() {
         },
         onUploadError: (transferId, error) => {
           setTransfers((prev) =>
-            prev.map((item) => (item.id === transferId ? { ...item, status: 'failed', error } : item))
+            prev.map((item) => (item.id === transferId ? { ...item, status: 'failed', speedBps: 0, error } : item))
           );
         },
       })

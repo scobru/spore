@@ -279,7 +279,14 @@ export const TransfersView: FC<TransfersViewProps> = ({
                 {ul.padTop > 0 && <tr style={{ height: ul.padTop }} />}
                 {ul.rows.map(({ index }) => { const item = uploads[index]; return (
                   <tr key={item.id} data-index={index} ref={ul.measureRef} className="hover:bg-neutral-900/40">
-                    <td className="py-2 px-3 font-sans text-neutral-200">{item.track.title}</td>
+                    <td className="py-2 px-3 font-sans text-neutral-200">
+                      {item.track.title}
+                      {item.error && (
+                        <div className="text-[10px] text-rose-400 truncate max-w-xs" title={item.error}>
+                          {item.error}
+                        </div>
+                      )}
+                    </td>
                     <td className="py-2 px-3 text-cyan-400 text-[11px]">@{item.peerUser}</td>
                     <td className="py-2 px-3">
                       <div className="h-1.5 bg-neutral-800 rounded-full overflow-hidden">
@@ -289,7 +296,11 @@ export const TransfersView: FC<TransfersViewProps> = ({
                     <td className="py-2 px-2 text-right text-neutral-400 text-[11px]">{formatBytes(item.transferredBytes)}</td>
                     <td className="py-2 px-2 text-right text-cyan-400 font-semibold text-[11px]">{formatSpeed(item.speedBps)}</td>
                     <td className="py-2 px-3 text-center">
-                      <span className="px-2 py-0.5 rounded text-[10px] bg-cyan-950 text-cyan-400 border border-cyan-800/60 font-bold">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] border font-bold ${
+                          item.status === 'failed' ? 'bg-rose-950 text-rose-400 border-rose-800/60' : 'bg-cyan-950 text-cyan-400 border-cyan-800/60'
+                        }`}
+                      >
                         {item.status}
                       </span>
                     </td>

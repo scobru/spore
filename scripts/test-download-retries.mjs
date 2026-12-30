@@ -1,6 +1,7 @@
 // Exercises FreenetP2pNode download retries with a stubbed peer channel and Tauri backend.
 // Run: npm run test:retries
 import assert from 'node:assert/strict';
+import { blake3 } from '@noble/hashes/blake3.js';
 import { createServer } from 'vite';
 
 // Backoff delays → 0 so the test runs instantly.
@@ -166,6 +167,110 @@ function setup({ connectFailures = 0 } = {}) {
   events.retries.length = 0;
   dc.onclose();
   assert.equal(events.retries.length, MAX_DOWNLOADS_PER_PEER);
+}
+
+// 10. Two nodes, one sending to the other: the sender's upload is complete only if the receiver has the file.
+{
+  const { RustDataChannel } = await vite.ssrLoadModule('/src/lib/rtc.ts');
+  const hash = (bytes) => Buffer.from(blake3(bytes)).toString('hex');
+  const original = new Uint8Array(500_000).map((_, i) => (i * 7) % 251);
+  const shared = { filename: 'a.flac', path: '/m/a.flac', size_bytes: original.length, blake3_hash: hash(original) };
+
+  /** `failWrite(n)`: whether the receiver's nth write fails. `sends`: messages the sender gets out. `old`: the receiver doesn't confirm. */
+  async function transfer({ onDisk = original, failWrite = () => false, sends = Infinity, old = false } = {}) {
+    let part = new Uint8Array();
+    let writes = 0;
+    invokeImpl = async (cmd, a) => {
+      if (cmd === 'compute_file_hash') return hash(onDisk);
+      if (cmd === 'read_file_chunk') return onDisk.slice(a.offset, a.offset + a.length).buffer;
+      if (cmd === 'cancel_download_part') part = new Uint8Array();
+      if (cmd === 'write_file_chunk') {
+        if (failWrite(++writes)) throw 'Access is denied';
+        const head = 4 + new DataView(a.buffer).getUint32(0);
+        const { offset } = JSON.parse(new TextDecoder().decode(a.slice(4, head)));
+        const grown = new Uint8Array(Math.max(part.length, offset + a.length - head));
+        grown.set(part);
+        grown.set(a.slice(head), offset);
+        part = grown;
+      }
+      if (cmd === 'finalize_download') {
+        if (hash(part) !== a.expectedBlake3) throw 'BLAKE3 mismatch';
+        return '/dl/a.flac';
+      }
+    };
+    const channels = [];
+    const channel = (to, limit) => {
+      let sent = 0;
+      const dc = new RustDataChannel('test', {
+        send: async (_id, bytes, isText) => {
+          if (++sent > limit) throw new Error('gone');
+          let text = isText && new TextDecoder().decode(bytes);
+          if (text && old) text = text.replace(',"confirms":true', '');
+          if (old && text && text.includes('file_result')) return;
+          const data = isText ? text : bytes.slice().buffer;
+          realSetTimeout(() => channels[to].deliver(data), 1);
+        },
+        close: async () => channels.forEach((c) => c.setState('closed')),
+      });
+      dc.bind(1);
+      dc.setState('open');
+      return dc;
+    };
+    channels.push(channel(1, sends), channel(0, Infinity));
+    const sender = new FreenetP2pNode();
+    const { node: receiver, events, callbacks } = setup({ connectFailures: 99 });
+    const connect = receiver.getOrConnectChannel;
+    receiver.getOrConnectChannel = async () => (channels[1].readyState === 'open' ? channels[1] : connect());
+    sender.getShares = () => [shared];
+    const uploads = [];
+    sender.uploadCallbacks = {
+      onUploadStart: () => uploads.push('started'),
+      onUploadProgress: () => {},
+      // What the receiver had by then.
+      onUploadComplete: () => uploads.push(events.completed.length ? 'saved' : 'not saved'),
+      onUploadError: (_id, e) => uploads.push(e),
+    };
+    sender.wireDataChannel('receiver', { close() {} }, channels[0]);
+    receiver.wireDataChannel('sender', { close() {} }, channels[1]);
+    const realError = console.error;
+    if (sends < Infinity) console.error = () => {}; // the send that fails says so
+    await receiver.startDownload('pair', 'sender', shared, '/dl', callbacks);
+    await until(() => events.completed.length || events.errors.length);
+    await tick();
+    console.error = realError;
+    invokeImpl = async () => undefined;
+    assert.equal(sender.uploads.size, 0);
+    return { uploads, ...events };
+  }
+
+  const fine = await transfer();
+  assert.deepEqual(fine.uploads, ['started', 'saved']);
+  assert.equal(fine.retries.length, 0);
+
+  // Edited after the scan: nothing is sent, and asking again is pointless.
+  const edited = await transfer({ onDisk: original.map((b, i) => (i === 100 ? b ^ 1 : b)) });
+  assert.equal(edited.retries.length, 0);
+  assert.match(edited.errors[0], /changed since it was shared/);
+  assert.match(edited.uploads.at(-1), /changed since it was shared/);
+
+  // The receiver can't write: the sender hears why, every time.
+  const full = await transfer({ failWrite: () => true });
+  assert.equal(full.errors.length, 1);
+  assert.deepEqual(full.uploads.filter((u) => u !== 'started'), Array(MAX_DOWNLOAD_RETRIES + 1).fill("The peer couldn't save it: Access is denied"));
+
+  // One write fails: one retry, from the last good byte, is enough.
+  const once = await transfer({ failWrite: (n) => n === 5 });
+  assert.deepEqual([once.retries.length, once.completed.length, once.uploads.at(-1)], [1, 1, 'saved']);
+
+  // The connection goes while sending: neither side waits forever.
+  const cut = await transfer({ sends: 5 });
+  assert.equal(cut.errors.length, 1);
+  assert.deepEqual(cut.uploads, ['started', 'Peer connection closed before the download finished']);
+
+  // Spore up to 0.7.4 doesn't confirm: sent is all there is to know.
+  const older = await transfer({ old: true });
+  assert.equal(older.completed.length, 1);
+  assert.equal(older.uploads.length, 2);
 }
 
 console.log('all retry checks passed');
