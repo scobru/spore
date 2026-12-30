@@ -243,6 +243,12 @@ export function App() {
     };
   }, [myPeerId, freenetWsUrl]);
 
+  // Tell peers our new name once typing stops, not at the next presence refresh.
+  useEffect(() => {
+    const timer = setTimeout(() => p2pNodeRef.current?.announce(), 1000);
+    return () => clearTimeout(timer);
+  }, [username]);
+
   const handlePublishCatalog = async (): Promise<number> => {
     if (daemon) return invoke<number>('daemon_publish');
     const { publishedTracks } = await publishCatalogToFreenet(myPeerId, username, shares, freenetWsUrl);
@@ -551,6 +557,8 @@ export function App() {
                 setUsername(e.target.value);
                 setStoredUsername(e.target.value);
               }}
+              onBlur={() => setUsername(getStoredUsername())}
+              aria-label="Username"
               className="bg-transparent text-neutral-200 w-24 focus:outline-none"
               title={`Peer ID: ${myPeerId}`}
             />

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, FC } from 'react';
 import { Send, Radio, Headphones } from 'lucide-react';
 import { lobby, lobbyMessages, liveStations, LobbyState, MAX_TEXT_LEN } from '../lib/freenetLobby';
+import { displayName } from '../lib/freenetP2p';
 
 interface ChatViewProps {
   myPeerId: string;
@@ -57,7 +58,7 @@ export const ChatView: FC<ChatViewProps> = ({ myPeerId, onListen }) => {
             <div key={m.id} className="leading-relaxed break-words">
               <span className="text-neutral-500">[{clock(m.ts)}]</span>{' '}
               <span className={`${nickColor(m.peer_id)} font-semibold`}>
-                {m.nick || 'anon'}
+                {displayName(m.peer_id, m.nick)}
                 {m.peer_id === myPeerId && ' (you)'}
               </span>
               <span className="text-neutral-500">:</span> <span className="text-neutral-200 font-sans">{m.text}</span>
