@@ -84,9 +84,9 @@ export default {
       await until("the daemon publishing its catalog", 60_000, () => daemon.log().includes("catalog published"));
       await until("the daemon's libp2p", 60_000, () => daemon.log().includes("libp2p up"));
 
-      await setup(run, b, { backend: "rust" });
+      await setup(run, b, { webrtcOnly: true });
       await download(b, daemon.tracks[0]);
-      await setup(run, b, { backend: "libp2p" });
+      await setup(run, b);
       await download(b, daemon.tracks[1]);
       assert.ok(!b.consoleHas(/libp2p connection to .* failed; trying WebRTC/), "the second download went over libp2p");
 

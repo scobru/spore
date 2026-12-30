@@ -59,7 +59,7 @@ Grab the file for your system from the [Releases page](https://github.com/scobru
 2. **My Shares**: add the music folders you want to share.
 3. **Search** to dig through other peers' libraries, **Radio FM** to broadcast or listen, **Chat** for the lobby.
 
-No Freenet node? Search, downloads and chat need one, but radio still works through `lp2p:` invites: set **Settings → Network → Connection backend** to **libp2p**. Listeners without Spore can tune in from the browser via [SporeFM](https://sporefm.scobrudot.dev) or the [web listener](https://sporefm.scobrudot.dev/listen/).
+No Freenet node? Search, downloads and chat need one, but radio still works through `lp2p:` invites (**Radio FM → Broadcast → Advanced → Generate Invite Code**). Listeners without Spore can tune in from the browser via [SporeFM](https://sporefm.scobrudot.dev) or the [web listener](https://sporefm.scobrudot.dev/listen/).
 
 ---
 
@@ -85,7 +85,7 @@ Traditional P2P clients either rely on centralized indexing servers (like origin
 
 ### 2. ⚡ Sovereign Transfer Engine
 - **Dedicated Queues**: Real-time tracking of active **Downloads** and **Uploads (Seeding)**.
-- **Direct Transfer**: Files stream peer to peer in chunks over a WebRTC DataChannel (or libp2p-rtc in libp2p mode).
+- **Direct Transfer**: Files stream peer to peer in chunks over libp2p-rtc, or a WebRTC DataChannel when a peer can't be reached over libp2p.
 - **Granular Controls**: Pause, resume, cancel, and clear completed transfers with one click.
 - **Persistent Recovery**: Pauses automatically when a peer goes offline and resumes seamlessly when they reconnect.
 
@@ -100,13 +100,13 @@ Traditional P2P clients either rely on centralized indexing servers (like origin
 
 ### 5. 📻 Spore Radio FM (Live Audio Broadcast Station)
 - **1-Click Freenet Broadcast**: Click **Start Broadcast** to publish your station room to the local Freenet node (`127.0.0.1:7509`) via the `spore-radio-contract` WASM contract and automatically copy your `spore:radio:<roomId>` link.
-- **Zero-Copy-Paste Listener Flow**: Friends paste the `spore:radio:<roomId>` link into **Radio FM → Listen** and click **Listen** — WebRTC SDP offer/answer negotiation happens automatically over Freenet, then audio streams peer-to-peer.
+- **Zero-Copy-Paste Listener Flow**: Friends paste the `spore:radio:<roomId>` link into **Radio FM → Listen** and click **Listen**: the station's invite comes over Freenet, then audio streams over libp2p. If that fails, Spore negotiates WebRTC over Freenet instead.
 - **Live Station & Track Updates**: Station metadata (`station_name`, `genre`, `dj_name`, `now_playing`, `live`) updates on Freenet as tracks change, and marks the room offline on stop.
 - **Radica Live Cards**: Compatible with `spore:radio:<roomId>` links in Radica.
 - **Open links in Spore**: Spore registers the `spore:` link type, so clicking **Tune In on Spore** in Radica (or any `spore:radio:<roomId>` link) opens Spore on the Radio → Listen tab with the link filled in. A running Spore gets the link instead of a second copy starting.
-- **List on SporeFM**: opt-in, next to *List in #lobby*. While live, Spore announces the station every 30s to the SporeFM hub (`https://sporefm.scobrudot.dev`, override with `localStorage.spore_hub_url`) with its `spore:radio:` link and, in libp2p mode, its `lp2p:` invite, so people without Spore or a Freenet node can find it and listen in the browser. Unticking or stopping unlists it; a crash drops off after the hub's timeout.
+- **List on SporeFM**: opt-in, next to *List in #lobby*. While live, Spore announces the station every 30s to the SporeFM hub (`https://sporefm.scobrudot.dev`, override with `localStorage.spore_hub_url`) with its `spore:radio:` link and its `lp2p:` invite, so people without Spore or a Freenet node can find it and listen in the browser. Unticking or stopping unlists it; a crash drops off after the hub's timeout.
 - **Manual WebRTC Fallback**: Optional collapsed fallback for LAN/direct SDP exchange without a Freenet node.
-- **Browser Listener**: `listen/` is a standalone web page that tunes in to a libp2p-mode broadcast without installing Spore. It runs a libp2p-rtc node in the page (the published [`@libp2p-rtc/web`](https://free-network.github.io/libp2p-rtc/sdk/) SDK) and decodes Opus with WebCodecs. Paste the station's `lp2p:` invite (Broadcast → Advanced → Generate Invite Code: one code for any number of listeners), or link to it as `…/listen/#lp2p:…`. `npm run dev:listen` serves it on port 1620; `npm run build:listen` builds a static site into `dist-listen/`. It is hosted at <https://sporefm.scobrudot.dev/listen/>.
+- **Browser Listener**: `listen/` is a standalone web page that tunes in to a broadcast without installing Spore. It runs a libp2p-rtc node in the page (the published [`@libp2p-rtc/web`](https://free-network.github.io/libp2p-rtc/sdk/) SDK) and decodes Opus with WebCodecs. Paste the station's `lp2p:` invite (Broadcast → Advanced → Generate Invite Code: one code for any number of listeners), or link to it as `…/listen/#lp2p:…`. `npm run dev:listen` serves it on port 1620; `npm run build:listen` builds a static site into `dist-listen/`. It is hosted at <https://sporefm.scobrudot.dev/listen/>.
 - **DJ Mic Talkover (Playlist mode)**: Arm a microphone right inside **Radio FM → Broadcast** and speak over the playing playlist using **Hold to Talk (T)** or **Mic On Air** latch. Music ducks smoothly both on air and locally, with configurable **Music Bed** level, **Mic Gain**, **Voice FX** (echo cancellation / noise suppression), VU meter, and a live `DJ ON MIC` badge for listeners.
 - **Live Liner Notes & Folder Episodes**:
   - **Stream track & folder notes live** over libp2p `/spore/radio/2` (desktop + browser listener) and WebRTC (`radio-meta` DataChannel) without changing the Freenet room contract. Listeners see a collapsible **Liner Notes** card with Track / Album tabs, safe auto-linked URLs, and a 20-track **Session Tracklist & Notes** history.
@@ -154,7 +154,7 @@ The web interface listens on `127.0.0.1:7720`. From your laptop, open a tunnel w
 
 - Shared folders are added and removed in the browser; the other settings are in the file and need a restart. Folders are scanned again every hour.
 - Downloads are saved on the server and go on with the page closed. So does sharing; a radio broadcast stops with the page.
-- Radio in the browser uses WebRTC, so stations that are only on libp2p can't be heard there. The daemon can't use Tor yet.
+- Radio in the browser uses WebRTC, which up-to-date stations offer it when asked; stations on older versions of Spore in libp2p mode can't be heard there. The daemon can't use Tor yet.
 
 ## 🎼 Curated Scope: Music & Release Extras Only
 
@@ -177,14 +177,15 @@ To prevent malware injection, trojans (`.exe`, `.scr`, `.bat`), and junk bloat t
 | **Cryptography & Hashing** | [`blake3`](https://crates.io/crates/blake3) (256-bit SIMD accelerated hashing) |
 | **Frontend Framework** | React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons |
 | **P2P Directory & Consensus**| [Freenet](https://freenet.org) (Node RPC at `127.0.0.1:7509`, WASM contracts) |
-| **Data Transfer Engine** | Direct P2P over WebRTC, or libp2p-rtc (relays, Tor) in libp2p mode |
+| **Data Transfer Engine** | libp2p-rtc (direct, relays, Tor), with direct WebRTC as the fallback |
 
 ---
 
 ## 🔒 Privacy & Network Model
 
-- **Direct P2P (default):** downloads and radio connect peers directly over WebRTC (Google's public STUN server helps find a route), so the peers you talk to see your IP address. The connection offers that carry it pass through a public Freenet contract, unencrypted. A system VPN (Mullvad, ProtonVPN, WireGuard…) hides it behind the VPN's address.
-- **libp2p backend (experimental, Settings → Network):** reaches peers directly, through relays or over Tor. Its **Onion-only** mode uses a Tor-only identity and turns WebRTC off, so peers and the directory never see your IP. It is slower, the peer ID changes at every start, and you can't connect to peers that aren't on libp2p. It covers connections to peers only: web requests, such as listing a station on SporeFM or playing a stream URL, still go out from your address.
+- **libp2p first:** downloads and radio reach peers over libp2p-rtc: directly, through relays, or over Tor when nothing else works (**Settings → Network**). Unless onion-only is on, the peers you connect to can see your IP address, and your entry in the public Freenet directory carries your addresses. A system VPN (Mullvad, ProtonVPN, WireGuard…) hides it behind the VPN's address.
+- **WebRTC as the fallback:** peers that aren't on libp2p, or can't be reached over it, are connected to directly over WebRTC (Google's public STUN server helps find a route). They see your IP address, and the connection offers that carry it pass through a public Freenet contract, unencrypted.
+- **Onion-only mode (Settings → Network):** uses a Tor-only identity and turns WebRTC off, so peers and the directory never see your IP. It is slower, the peer ID changes at every start, and you can't connect to peers that aren't on libp2p. It covers connections to peers only: web requests, such as listing a station on SporeFM or playing a stream URL, still go out from your address.
 - **What goes through Freenet:** the shares directory (who is online and what they share), the lobby and radio room signalling. File contents and audio do not.
 
 What Freenet, WebRTC and libp2p-rtc each do, step by step: [The stack in plain words](ARCHITECTURE.md#the-stack-in-plain-words). The rest of [ARCHITECTURE.md](ARCHITECTURE.md) covers the internal design.

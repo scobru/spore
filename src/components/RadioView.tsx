@@ -34,7 +34,7 @@ import { announceToHub, DEFAULT_HUB_URL } from '../lib/sporefmHub';
 import { StationHeader } from './StationHeader';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { daemon } from '../lib/daemon';
-import { newAudioContext, startPcmPlayback, usingLibp2p } from '../lib/rtc';
+import { newAudioContext, startPcmPlayback, usingLibp2p, webrtcBlocked } from '../lib/rtc';
 import { libp2p } from '../lib/libp2p';
 import { META_NOTES_MAX, shortPeer, type RadioMeta } from '../lib/libp2pRadio';
 import { createRadioOffer, completeRadioOffer, inviteNeedsAnswer, sendRadioMeta } from '../lib/webrtcSignal';
@@ -794,7 +794,7 @@ export const RadioView: FC<RadioViewProps> = ({
     };
   }, []);
 
-  // libp2p mode: broadcast for as long as we're live, so the station's invite works for anyone
+  // Over libp2p, broadcast for as long as we're live, so the station's invite works for anyone
   // holding it. Declared before the Freenet broadcaster, which hands that invite out.
   useEffect(() => {
     if (!isBroadcasting || !activeBroadcastStream || !usingLibp2p()) return;
@@ -807,7 +807,7 @@ export const RadioView: FC<RadioViewProps> = ({
       update();
     };
     const released = libp2p.acquireBroadcast(activeBroadcastStream);
-    released.catch((err) => setFreenetError(`libp2p broadcast failed: ${err instanceof Error ? err.message : String(err)}`));
+    released.catch((err) => setFreenetError(`libp2p broadcast failed${webrtcBlocked() ? '' : '; listeners connect over WebRTC'}: ${err instanceof Error ? err.message : String(err)}`));
     return () => {
       libp2p.onRadioListener = null;
       void released.then((release) => release(), () => {});
@@ -938,7 +938,7 @@ export const RadioView: FC<RadioViewProps> = ({
   const nowPlayingRef = useRef(getNowPlayingLabel);
   nowPlayingRef.current = getNowPlayingLabel;
 
-  // Public listing on the SporeFM hub, opt-in: the web can find the station (and play it, in libp2p mode).
+  // Public listing on the SporeFM hub, opt-in: the web can find the station (and play it, over libp2p).
   useEffect(() => {
     if (!isBroadcasting || !listOnHub) return;
     const base = { room: roomId, station_name: stationName, dj_name: djName, genre, link: radioPermalink };

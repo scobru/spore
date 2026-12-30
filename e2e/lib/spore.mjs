@@ -6,14 +6,15 @@ import { NOWHERE } from "./harness.mjs";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Configures instance `inst` and reloads it: its name, backend (`libp2p` by default), the run's Freenet testnet and
+ * Configures instance `inst` and reloads it: its name, the run's Freenet testnet and
  * local relay when the run has them, download and music folders. Nothing goes to public services: no SporeFM
- * listing, the local relay as the only libp2p bootstrap. `libp2p` overrides libp2p settings.
+ * listing, the local relay as the only libp2p bootstrap. `libp2p` overrides libp2p settings;
+ * `webrtcOnly` makes it a peer that isn't on libp2p.
  */
-export async function setup(run, inst, { backend = "libp2p", username = `e2e_${inst.name}`, libp2p = {} } = {}) {
+export async function setup(run, inst, { webrtcOnly = false, username = `e2e_${inst.name}`, libp2p = {} } = {}) {
   const entries = {
     spore_username: username,
-    spore_rtc_backend: backend,
+    spore_webrtc_only: String(webrtcOnly),
     spore_download_dir: inst.downloads,
     spore_share_dir: inst.music,
     spore_station_name: `E2E Station ${inst.name.toUpperCase()}`,
@@ -69,7 +70,7 @@ export async function downloadFrom(inst, username, track, { timeoutMs = 90_000 }
   await inst.page.eval(`${row}.querySelector("button[title='Download track']").click()`);
 }
 
-/** The lp2p: invite of the instance's live station (libp2p mode). */
+/** The lp2p: invite of the instance's live station. */
 export const stationInvite = (inst) => inst.page.evalAsync("window.__sporeE2E.libp2p.stationInvite()", { timeoutMs: 60_000 });
 
 /** What the instance's radio player hears now: `{ rms, peakHz, state }` (libp2p listener). */
@@ -77,13 +78,30 @@ export function hears(inst, ms = 2000) {
   return inst.ui.probe("window.__sporeE2E.libp2p.player.ctx", "document.querySelector('audio[controls]').srcObject", ms);
 }
 
+/** Makes `hearsWebRtc` work: notes the audio contexts the page makes from here on. */
+export const watchAudio = (inst) =>
+  inst.page.eval(`(() => {
+    window.__e2eContexts = [];
+    window.AudioContext = class extends window.AudioContext {
+      constructor(...args) {
+        super(...args);
+        window.__e2eContexts.push(this);
+      }
+    };
+  })()`);
+
+/** Like `hears`, for a listener on WebRTC, whose player isn't libp2p's. Needs `watchAudio` before tuning in. */
+export function hearsWebRtc(inst, ms = 2000) {
+  return inst.ui.probe("window.__e2eContexts.findLast((c) => c.state === 'running')", "document.querySelector('audio[controls]').srcObject", ms);
+}
+
 /** Waits until the listener hears a tone near `hz` (within 4%), loud enough to be music; returns the last probe. */
-export async function waitHears(inst, hz, { timeoutMs = 45_000 } = {}) {
+export async function waitHears(inst, hz, { timeoutMs = 45_000, probe = hears } = {}) {
   const end = Date.now() + timeoutMs;
   let last = null;
   while (Date.now() < end) {
     try {
-      last = await hears(inst);
+      last = await probe(inst);
       if (last.rms > 0.02 && last.peakHz && Math.abs(last.peakHz - hz) / hz < 0.04) return last;
     } catch (e) {
       last = { error: e.message };

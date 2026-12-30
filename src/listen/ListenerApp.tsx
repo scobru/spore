@@ -73,7 +73,7 @@ export function ListenerApp() {
   const listen = async () => {
     if (listening) return stop();
     if (!isLibp2pInvite(invite)) {
-      setError('That is not a libp2p invite: it starts with "lp2p:". In Spore: Radio FM → Broadcast → Advanced → Generate Invite Code (libp2p mode).');
+      setError('That is not a libp2p invite: it starts with "lp2p:". In Spore: Radio FM → Broadcast → Advanced → Generate Invite Code.');
       return;
     }
     setError(null);
@@ -193,7 +193,7 @@ export function ListenerApp() {
             />
             {!listening && (
               <p className="mt-2 text-[11px] font-mono text-neutral-500">
-                In Spore (libp2p mode): Radio FM → Broadcast → Advanced → Generate Invite Code, then paste it here.
+                In Spore: Radio FM → Broadcast → Advanced → Generate Invite Code, then paste it here.
               </p>
             )}
             {error && <p className="mt-2 text-[11px] font-mono text-rose-400">{error}</p>}

@@ -32,7 +32,7 @@ export default {
   timeoutMs: 420_000,
   async run(run) {
     const { a, b } = run.instances;
-    await setup(run, a, { backend: "rust" });
+    await setup(run, a, { webrtcOnly: true });
     await setup(run, b, { libp2p: { node: "local", localNodeUrl: `ws://127.0.0.1:${await freePort()}/v3`, onionOnly: true } });
     const aTracks = await scanMusic(a);
     const bTracks = await scanMusic(b);

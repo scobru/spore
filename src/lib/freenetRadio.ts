@@ -18,7 +18,8 @@ import radioWasmUrl from "../wasm/radio_contract.wasm?url";
 import { getStoredFreenetUrl, resolveFreenetWsUrl } from "./freenetP2p";
 import { completeRadioOffer, createRadioOffer, joinRadioOffer, sendRadioMeta } from "./webrtcSignal";
 import { decodeLibp2pInvite, isLibp2pInvite, type RadioMeta } from "./libp2pRadio";
-import { usingLibp2p } from "./rtc";
+import { usingLibp2p, webrtcBlocked } from "./rtc";
+import { libp2p } from "./libp2p";
 import { notFuture } from "./clockSkew";
 
 export interface StationInfo {
@@ -202,6 +203,9 @@ export async function openFreenetSocket(
   );
 }
 
+/** Starts the listener ids of those who can't use libp2p: the broadcaster offers them WebRTC. */
+const WEBRTC_LISTENER = "webrtc-";
+
 /** The newest libp2p station invite in the room: one without a ticket, which any listener can use. */
 function sharedStationInvite(state: RadioRoomState): string | undefined {
   return Object.values(state.signals ?? {})
@@ -263,12 +267,14 @@ export class FreenetRadioBroadcaster {
       if (this.stopped || !this.api || !this.key) return;
       const entries = Object.values(state.signals ?? {});
       for (const sig of entries) {
+        const webrtc = sig.listener_id.startsWith(WEBRTC_LISTENER);
+        if (webrtc && webrtcBlocked()) continue;
         // 1. New listener joined without an offer yet -> create WebRTC offer & push it
         if (!sig.offer && !this.peers.has(sig.listener_id) && !this.negotiating.has(sig.listener_id) && !this.invited.has(sig.listener_id)) {
           this.negotiating.add(sig.listener_id);
           void (async () => {
             try {
-              const { pc, inviteCode } = await createRadioOffer(stream);
+              const { pc, inviteCode } = await createRadioOffer(stream, webrtc);
               if (this.stopped) {
                 pc?.close();
                 return;
@@ -382,15 +388,11 @@ export class FreenetRadioBroadcaster {
     );
   }
 
-  /** Build a `signals.shared` delta in libp2p mode when the station's invite is new or changed. */
+  /** Build a `signals.shared` delta when the station's invite is new or changed. */
   private async sharedSignalDelta(): Promise<RadioRoomState["signals"]> {
     if (this.stopped || !usingLibp2p() || !this.stream) return {};
     try {
-      const { pc, inviteCode } = await createRadioOffer(this.stream);
-      if (pc) {
-        pc.close();
-        return {};
-      }
+      const inviteCode = await libp2p.stationInvite();
       if (this.stopped || !inviteCode || inviteCode === this.lastSharedInvite) return {};
       this.lastSharedInvite = inviteCode;
       const now = Date.now();
@@ -489,7 +491,9 @@ export class FreenetRadioListener {
       return;
     }
 
-    const listenerId = `l-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+    let webrtc = !usingLibp2p();
+    const newListenerId = () => `${webrtc ? WEBRTC_LISTENER : ""}l-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+    let listenerId = newListenerId();
     let answered = false;
     let sharedFailed = false;
     let joinedAt = Date.now();
@@ -499,6 +503,23 @@ export class FreenetRadioListener {
     callbacks.onStatus("Connecting to Freenet node…");
     const { key } = await radioContractKey(roomId);
     const keyStr = key.encode();
+
+    /** Joins the room as `listenerId`, which the broadcaster answers with an offer. */
+    const requestOffer = async () => {
+      if (!this.api) return;
+      const joinDelta: RadioRoomState = {
+        signals: { [listenerId]: { listener_id: listenerId, joined_at: joinedAt, ts: joinedAt } },
+      };
+      await withTimeout(
+        this.api.update(
+          new UpdateRequest(
+            key,
+            new UpdateData(UpdateDataType.DeltaUpdate, new DeltaUpdate(asBytes(enc.encode(JSON.stringify(joinDelta)))))
+          )
+        ),
+        "Join radio room"
+      );
+    };
 
     const handleState = (state: RadioRoomState) => {
       if (this.stopped) return;
@@ -519,7 +540,7 @@ export class FreenetRadioListener {
       }
       const mySig = state.signals?.[listenerId];
       // A libp2p station's invite, made for an earlier listener, works for us too: no waiting for one.
-      const offer = mySig?.offer ?? (state.station?.live && !sharedFailed ? sharedStationInvite(state) : undefined);
+      const offer = mySig?.offer ?? (state.station?.live && !sharedFailed && !webrtc ? sharedStationInvite(state) : undefined);
       if (offer && !answered) {
         answered = true;
         const shared = !mySig?.offer;
@@ -530,7 +551,17 @@ export class FreenetRadioListener {
             try {
               joined = await joinRadioOffer(offer, listenerId);
             } catch (e) {
-              if (!shared) throw e;
+              if (!shared) {
+                if (webrtc || !isLibp2pInvite(offer) || webrtcBlocked() || this.stopped) throw e;
+                console.warn("[Spore Radio Freenet] libp2p failed; asking the station for WebRTC:", e);
+                callbacks.onStatus("libp2p didn't connect; trying WebRTC…");
+                webrtc = true;
+                listenerId = newListenerId();
+                joinedAt = Date.now();
+                answered = false;
+                await requestOffer();
+                return;
+              }
               console.warn("[Spore Radio Freenet] the station's shared invite failed; waiting for our own:", e);
               sharedFailed = true;
               answered = false;
@@ -622,24 +653,7 @@ export class FreenetRadioListener {
     }
 
     callbacks.onStatus("Requesting audio stream…");
-    const joinDelta: RadioRoomState = {
-      signals: {
-        [listenerId]: {
-          listener_id: listenerId,
-          joined_at: joinedAt,
-          ts: joinedAt,
-        },
-      },
-    };
-    await withTimeout(
-      this.api.update(
-        new UpdateRequest(
-          key,
-          new UpdateData(UpdateDataType.DeltaUpdate, new DeltaUpdate(asBytes(enc.encode(JSON.stringify(joinDelta)))))
-        )
-      ),
-      "Join radio room"
-    );
+    await requestOffer();
 
     // Poll every 2s until WebRTC connects
     this.pollTimer = setInterval(() => {

@@ -26,12 +26,12 @@ nix develop .#e2e -c node e2e/run.mjs --list    # --only a,b · --skip a,b · --
 | daemon | `spore --daemon` with no display: B finds its tracks and downloads one over WebRTC and one over libp2p; its web API refuses a wrong password and other origins, and downloads B's track onto the daemon's disk |
 | local-playback | a track from A's own library comes out of its speakers at the right frequency, and pause silences it; CI also runs it on the AppImage |
 | onion-only | B in onion-only mode opens no WebRTC connection: downloading from A, being downloaded from, joining by a WebRTC invite; B is told why |
+| radio-webrtc-fallback | the listener's rtc-node, then the broadcaster's, doesn't run: B still hears A, over WebRTC |
 
 ## Not covered
 
 - Onion-only connections over Tor themselves (they need the public Tor network, or a private one in the harness).
-- Radio and transfers over WebRTC (backends "auto", "webview", "rust"): their scenarios use libp2p, except the
-  daemon's, which downloads with "rust".
+- The webview's own WebRTC (Windows, macOS): the harness's WebKit has none, so WebRTC here is always Rust's.
 - The daemon's web UI in a browser: the scenario calls its HTTP API as the page does, but doesn't click through it.
 - Radio sources other than the playlist: Mic / Line-In, System Audio (the per-instance PulseAudio would make it
   testable), Stream URL (needs a local HTTP stream).

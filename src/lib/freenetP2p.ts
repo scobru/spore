@@ -63,7 +63,7 @@ export interface PeerInfo {
   track_count: number;
   total_bytes: number;
   ts: number;
-  /** Where the peer can be reached over libp2p (libp2p mode); absent for WebRTC-only peers. */
+  /** Where the peer can be reached over libp2p; absent for WebRTC-only peers. */
   libp2p?: Libp2pInfo;
 }
 
@@ -76,7 +76,7 @@ export interface Libp2pInfo {
 /** The contract's limits on `addrs`: at most 16 entries of at most 512 characters. */
 const LIBP2P_MAX_ADDRS = 16;
 const LIBP2P_MAX_ADDR_LEN = 512;
-/** Our libp2p info once libp2p mode is up; included whenever we publish our peer entry. */
+/** Our libp2p info once libp2p is up; included whenever we publish our peer entry. */
 let ourLibp2p: Libp2pInfo | null = null;
 
 function libp2pEntry(peerId: string, hint: string): Libp2pInfo {
@@ -652,7 +652,7 @@ export class FreenetP2pNode {
     if (usingLibp2p()) void this.startLibp2p();
   }
 
-  /** libp2p mode: accept channels from peers, and publish where we can be reached. */
+  /** Over libp2p: accept channels from peers, and publish where we can be reached. */
   private async startLibp2p(): Promise<void> {
     libp2p.onChannel = (dc, libp2pPeer, label) => {
       if (!label.startsWith(LIBP2P_CHANNEL_PREFIX)) {
@@ -683,7 +683,7 @@ export class FreenetP2pNode {
       await publish();
       this.libp2pTimer = setInterval(() => void publish(), LIBP2P_REPUBLISH_MS);
     } catch (err) {
-      console.warn("[Spore P2P] libp2p mode failed to start:", err);
+      console.warn("[Spore P2P] libp2p failed to start:", err);
     }
   }
 

@@ -16,7 +16,7 @@ export default {
   timeoutMs: 240_000,
   async run(run) {
     const { a } = run.instances;
-    await setup(run, a, { backend: "auto" });
+    await setup(run, a, { webrtcOnly: true });
     await tab(a, "Chat");
     await a.ui.waitText("Connected to Freenet", { timeoutMs: 60_000 });
     assert.ok(!(await a.ui.has(BANNER)), "no banner while the node runs");

@@ -2,6 +2,7 @@
 // are stood in for by requests to the daemon, so the rest of the app calls `invoke` as ever. The daemon is the peer
 // (it shares and downloads whether or not a page is open); this page shows what it does.
 import { TransferItem } from '../types';
+import { WEBRTC_ONLY_KEY } from './rtc';
 
 export interface DaemonInfo {
   peerId: string;
@@ -86,7 +87,7 @@ export async function connectDaemon(): Promise<void> {
     spore_username: info.username,
     spore_download_dir: info.downloadDir,
     spore_freenet_ws_url: info.freenetUrl,
-    spore_rtc_backend: 'webview', // radio runs in this page, on the browser's WebRTC
+    [WEBRTC_ONLY_KEY]: 'true', // radio runs in this page, on the browser's WebRTC
   };
   for (const [key, value] of Object.entries(settings)) localStorage.setItem(key, value);
 }

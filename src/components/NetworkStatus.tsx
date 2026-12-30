@@ -12,7 +12,7 @@ const REACHABILITY: Record<Reachability, { icon: string; title: string }> = {
   disconnected: { icon: 'text-rose-500', title: 'disconnected' },
 };
 
-/** libp2p-rtc's reachability, polled while libp2p mode is on (switching modes reloads the app). */
+/** libp2p-rtc's reachability, polled while `enabled`. */
 function useReachability(enabled: boolean): { reachability: Reachability; error: string | null } {
   const [reachability, setReachability] = useState<Reachability>('disconnected');
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +43,7 @@ function useReachability(enabled: boolean): { reachability: Reachability; error:
   return { reachability, error };
 }
 
-/** The header's network line: Freenet, and libp2p-rtc with its reachability in libp2p mode. */
+/** The header's network line: Freenet, and libp2p-rtc with its reachability. */
 export function NetworkStatus() {
   const freenetOnline = useFreenetOnline();
   const libp2pMode = usingLibp2p();

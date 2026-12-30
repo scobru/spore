@@ -8,8 +8,8 @@ export default {
   timeoutMs: 180_000,
   async run(run) {
     const { a, b } = run.instances;
-    await setup(run, a, { backend: "auto" });
-    await setup(run, b, { backend: "auto" });
+    await setup(run, a, { webrtcOnly: true });
+    await setup(run, b, { webrtcOnly: true });
     await tab(a, "Chat");
     await a.ui.waitText("Connected to Freenet", { timeoutMs: 60_000 });
     // push() is private in TypeScript only: it sends a raw delta, bypassing publishStation's ts.

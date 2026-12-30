@@ -8,8 +8,8 @@ const realSetTimeout = globalThis.setTimeout;
 
 const invokes = [];
 let invokeImpl = async () => undefined;
-// rtc.ts reads the backend choice from localStorage at import time.
-const store = new Map();
+// The app's modules read localStorage at import time. WebRTC only: there's no rtc-node here.
+const store = new Map([['spore_webrtc_only', 'true']]);
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
 globalThis.window = { __TAURI_INTERNALS__: { invoke: (cmd, args) => { invokes.push(cmd); return invokeImpl(cmd, args); } } };
 
