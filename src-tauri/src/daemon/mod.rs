@@ -15,10 +15,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tokio::sync::Notify;
 
-use crate::scanner::{TrackMetadata, UpdateTagPayload, scan_folder, update_track_tags};
+use crate::scanner::{Scanned, TrackMetadata, UpdateTagPayload, modified_ms, rescan_folder, update_track_tags};
 
 const APP_ID: &str = "dev.scobru.spore";
 const EXAMPLE: &str = include_str!("daemon.example.toml");
@@ -127,17 +127,6 @@ fn write_atomically(file: &Path, bytes: &[u8]) -> Result<(), String> {
     write().map_err(|e: std::io::Error| format!("writing {}: {e}", file.display()))
 }
 
-/// A scanned file, kept across restarts: unless its size or time changed it isn't read and hashed again.
-#[derive(Serialize, Deserialize, Clone)]
-struct Scanned {
-    modified_ms: u64,
-    track: TrackMetadata,
-}
-
-fn modified_ms(m: &std::fs::Metadata) -> u64 {
-    m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)
-}
-
 /// Scans `folders`, taking unchanged files from `before`. A file in two of them is listed once.
 fn scan(folders: &[PathBuf], before: Vec<Scanned>, mut on_progress: impl FnMut(usize, usize)) -> Vec<Scanned> {
     let before: HashMap<String, Scanned> = before.into_iter().map(|s| (s.track.path.clone(), s)).collect();
@@ -148,19 +137,8 @@ fn scan(folders: &[PathBuf], before: Vec<Scanned>, mut on_progress: impl FnMut(u
             log!("{} is not a folder: nothing shared from it", folder.display());
             continue;
         }
-        // The time is read before the file is hashed: a file that changes meanwhile is read again next time.
-        let mut times = HashMap::new();
-        let known = |path: &Path, m: &std::fs::Metadata| {
-            let path = path.to_string_lossy();
-            times.insert(path.to_string(), modified_ms(m));
-            let old = before.get(path.as_ref())?;
-            (old.modified_ms == modified_ms(m) && old.track.size_bytes == m.len()).then(|| old.track.clone())
-        };
-        match scan_folder(folder, known, &mut on_progress) {
-            Ok(tracks) => found.extend(tracks.into_iter().filter(|t| !t.blake3_hash.is_empty() && seen.insert(t.path.clone())).map(|track| {
-                let modified_ms = times.get(&track.path).copied().unwrap_or(0);
-                Scanned { modified_ms, track }
-            })),
+        match rescan_folder(folder, &before, &mut on_progress) {
+            Ok(files) => found.extend(files.into_iter().filter(|s| !s.track.blake3_hash.is_empty() && seen.insert(s.track.path.clone()))),
             Err(e) => log!("scanning {}: {e}", folder.display()),
         }
     }
