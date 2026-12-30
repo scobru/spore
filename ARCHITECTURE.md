@@ -159,7 +159,7 @@ Spore separates **Catalog Discovery** from **Data Transfer**: the first goes thr
 
 ### 4.2 Data Transfer Options
 
-Both modes carry the same messages (`src/lib/freenetP2p.ts`): `request_file` with a BLAKE3 hash and an offset to resume from, then binary frames of 32 KB, then `file_done`. The receiver checks the whole file's hash; a mismatch starts it over. At most 3 downloads run at once per peer.
+Both modes carry the same messages (`src/lib/freenetP2p.ts`): `request_file` with a BLAKE3 hash and an offset to resume from, then binary frames of 32 KB, then `file_done`. The receiver checks the whole file's hash; a mismatch starts it over. It answers with `file_result` (with an `error` if it couldn't save the file), and only then is the upload completed; its request says so with `confirms`, which Spore up to 0.7.4 doesn't send, so an upload to one of those is completed once sent. The sender hashes the file before sending: one edited since the scan is refused with a `fatal` `file_error`. At most 3 downloads run at once per peer.
 
 #### WebRTC (default, `src/lib/rtc.ts`)
 - **Signaling**: one SDP offer and one answer, with every ICE candidate included, exchanged through the directory contract.

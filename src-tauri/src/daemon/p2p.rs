@@ -45,6 +45,8 @@ const MAX_ADDR_LEN: usize = 512;
 /// Chunk frames start with the transfer id (null-padded) and the offset (f64, little-endian).
 const ID_BYTES: usize = 64;
 const HEADER_BYTES: usize = ID_BYTES + 8;
+/// Both sides show this one (src/lib/freenetP2p.ts has the same).
+const FILE_CHANGED: &str = "The file changed since it was shared: its owner has to scan the folder and publish the catalog again";
 /// Finished transfers kept for the web UI.
 const MAX_FINISHED: usize = 200;
 
@@ -215,7 +217,18 @@ struct Download {
     track: TrackMetadata,
     received: AtomicU64,
     cancelled: AtomicBool,
+    /// This attempt failed: what still comes from it is ignored.
+    failed: AtomicBool,
     events: mpsc::UnboundedSender<Event>,
+}
+
+/// An upload being sent, or waiting for the peer's result.
+struct Upload {
+    peer: String,
+    /// The channel it goes over, as numbered in `links`.
+    link: u64,
+    /// How it ended: saved by the peer, or why not. Dropped when a new request for the same transfer replaces it.
+    ended: oneshot::Sender<Result<(), String>>,
 }
 
 pub struct P2p {
@@ -235,7 +248,7 @@ pub struct P2p {
     /// Our offers waiting for an answer.
     offers: Mutex<HashMap<String, oneshot::Sender<String>>>,
     downloads: Mutex<HashMap<String, Arc<Download>>>,
-    cancelled_uploads: Mutex<HashSet<String>>,
+    uploads: Mutex<HashMap<String, Upload>>,
     transfers: Mutex<Vec<Transfer>>,
     /// Bumped with every change to `transfers`.
     pub changed: watch::Sender<u64>,
@@ -317,7 +330,7 @@ impl P2p {
             slots: Default::default(),
             offers: Default::default(),
             downloads: Default::default(),
-            cancelled_uploads: Default::default(),
+            uploads: Default::default(),
             transfers: Default::default(),
             changed: watch::channel(0).0,
             announce: Notify::new(),
@@ -383,6 +396,16 @@ impl P2p {
 
     fn link(&self, peer: &str) -> Option<Link> {
         self.links.lock().expect("links lock").get(peer).map(|(_, link)| link.clone())
+    }
+
+    /// Ends an upload, if it's one to `peer`.
+    fn end_upload(&self, peer: &str, id: &str, result: Result<(), String>) {
+        let mut uploads = self.uploads.lock().expect("uploads lock");
+        if uploads.get(id).is_some_and(|u| u.peer == peer)
+            && let Some(upload) = uploads.remove(id)
+        {
+            let _ = upload.ended.send(result);
+        }
     }
 
     fn download(&self, id: &str) -> Option<Arc<Download>> {
@@ -582,11 +605,15 @@ impl Daemon {
         while let Some((text, bytes)) = source.next().await {
             if text {
                 if let Ok(message) = serde_json::from_slice(&bytes) {
-                    self.on_message(&remote, &link, message).await;
+                    self.on_message(&remote, &link, number, message).await;
                 }
             } else {
-                self.on_chunk(&remote, bytes).await;
+                self.on_chunk(&remote, &link, bytes).await;
             }
+        }
+        let unfinished: Vec<Upload> = self.p2p.uploads.lock().expect("uploads lock").extract_if(|_, u| u.link == number).map(|(_, u)| u).collect();
+        for upload in unfinished {
+            let _ = upload.ended.send(Err("Peer connection closed before the download finished".into()));
         }
         {
             let mut links = self.p2p.links.lock().expect("links lock");
@@ -600,52 +627,68 @@ impl Daemon {
         }
     }
 
-    async fn on_message(self: &Arc<Self>, remote: &str, link: &Link, message: Value) {
+    async fn on_message(self: &Arc<Self>, remote: &str, link: &Link, number: u64, message: Value) {
         let Some(id) = message["transferId"].as_str().map(str::to_owned) else { return };
         match message["type"].as_str() {
             Some("request_file") => {
                 let hash = message["blake3_hash"].as_str().unwrap_or_default();
                 let track = self.library().iter().find(|s| s.track.blake3_hash == hash).map(|s| s.track.clone());
                 let offset = message["offset"].as_u64().unwrap_or(0);
+                let confirms = message["confirms"].as_bool().unwrap_or(false);
                 match track {
-                    Some(track) => drop(tokio::spawn(self.clone().upload(remote.into(), link.clone(), id, track, offset))),
+                    Some(track) => {
+                        let (ended, end) = oneshot::channel();
+                        // Here, not in the task: a cancel may be the next message.
+                        self.p2p.uploads.lock().expect("uploads lock").insert(id.clone(), Upload { peer: remote.into(), link: number, ended });
+                        tokio::spawn(self.clone().upload(remote.into(), link.clone(), id, track, offset, confirms, end));
+                    }
                     None => drop(self.p2p.send_json(link, json!({ "type": "file_error", "transferId": id, "error": "Track not found on peer" })).await),
                 }
             }
-            Some("cancel_file") => {
-                // Only a running upload: ids of others would pile up.
-                let running = self.p2p.transfers.lock().expect("transfers lock").iter().any(|t| t.id == id && t.r#type == "upload" && t.peer_id == remote && !t.finished());
-                if running {
-                    self.p2p.cancelled_uploads.lock().expect("uploads lock").insert(id);
-                }
+            Some("cancel_file") => self.p2p.end_upload(remote, &id, Err("Cancelled by the peer".into())),
+            Some("file_result") => {
+                let result = message["error"].as_str().map_or(Ok(()), |e| Err(format!("The peer couldn't save it: {e}")));
+                self.p2p.end_upload(remote, &id, result);
             }
             Some("file_done") => {
-                let Some(download) = self.p2p.download(&id).filter(|d| d.peer == remote) else { return };
+                let Some(download) = self.p2p.download(&id).filter(|d| d.peer == remote && !d.failed.load(Ordering::Relaxed)) else { return };
                 // Every chunk before this message is on disk: they're written in order, here.
                 let (dir, name, hash) = (self.download_dir.to_string_lossy().into_owned(), rel_path(&download.track), download.track.blake3_hash.clone());
                 let result = crate::blocking(move || transfers::finalize_download(&dir, &name, &hash)).await;
+                let mut outcome = json!({ "type": "file_result", "transferId": id });
+                if let Err(e) = &result {
+                    outcome["error"] = json!(e);
+                }
+                let _ = self.p2p.send_json(link, outcome).await;
                 let result = result.map_err(|error| Failure { error, fatal: false, restart: true });
                 let _ = download.events.send(Event::Done(result));
             }
             Some("file_error") => {
                 let Some(download) = self.p2p.download(&id).filter(|d| d.peer == remote) else { return };
                 let error = message["error"].as_str().unwrap_or("Remote peer failed to send file").to_owned();
-                let fatal = error == "Track not found on peer";
+                let fatal = message["fatal"].as_bool().unwrap_or(false) || error == "Track not found on peer";
                 let _ = download.events.send(Event::Done(Err(Failure { error, fatal, restart: false })));
             }
             _ => {}
         }
     }
 
-    async fn upload(self: Arc<Self>, remote: String, link: Link, id: String, track: TrackMetadata, from: u64) {
+    /// Sends a file. Like the app's, it's complete once the peer says it has it; older peers don't (`confirms`).
+    #[allow(clippy::too_many_arguments)]
+    async fn upload(self: Arc<Self>, remote: String, link: Link, id: String, track: TrackMetadata, from: u64, confirms: bool, mut end: oneshot::Receiver<Result<(), String>>) {
         log!("sending {} to {remote}", rel_path(&track));
-        self.p2p.cancelled_uploads.lock().expect("uploads lock").remove(&id);
         self.p2p.list(Transfer::new("upload", &id, track.clone(), &remote, &remote, from));
-        let mut offset = from;
         let sent = async {
+            // Edited since the scan (tags, say), it can't match the hash the peer checks: don't send it all for nothing.
+            let path = track.path.clone();
+            if crate::blocking(move || crate::scanner::hash_file_blake3(path)).await? != track.blake3_hash {
+                return Err(FILE_CHANGED.to_string());
+            }
+            let mut offset = from;
             while offset < track.size_bytes {
-                if self.p2p.cancelled_uploads.lock().expect("uploads lock").remove(&id) {
-                    return Err("Cancelled by the peer".to_string());
+                match end.try_recv() {
+                    Err(oneshot::error::TryRecvError::Empty) => {}
+                    ended => return Ok(Some(ended.ok())),
                 }
                 let path = track.path.clone();
                 let chunk = crate::blocking(move || transfers::read_file_chunk(&path, offset, CHUNK_SIZE)).await?;
@@ -656,24 +699,41 @@ impl Daemon {
                 offset += chunk.len() as u64;
                 self.p2p.update(&id, |t| t.progress(offset));
             }
-            self.p2p.send_json(&link, json!({ "type": "file_done", "transferId": id, "blake3_hash": track.blake3_hash })).await
+            self.p2p.send_json(&link, json!({ "type": "file_done", "transferId": id, "blake3_hash": track.blake3_hash })).await?;
+            Ok::<_, String>(None)
         };
-        match sent.await {
-            Ok(()) => self.p2p.update(&id, |t| {
-                (t.status, t.progress_percent, t.transferred_bytes, t.eta_secs) = ("completed", 100.0, t.track.size_bytes, 0);
-                true
-            }),
-            Err(e) => {
+        // `None`: a new request for this transfer took over, and its row with it.
+        let ended = match sent.await {
+            Ok(Some(ended)) => ended,
+            Ok(None) if confirms => end.await.ok(),
+            sent => {
+                let sent = sent.map(|_| ());
+                if let Err(e) = &sent {
+                    let _ = self.p2p.send_json(&link, json!({ "type": "file_error", "transferId": id, "error": e, "fatal": e == FILE_CHANGED })).await;
+                }
+                self.p2p.end_upload(&remote, &id, sent);
+                end.await.ok()
+            }
+        };
+        match ended {
+            Some(Ok(())) => {
+                log!("sent {} to {remote}", rel_path(&track));
+                self.p2p.update(&id, |t| {
+                    (t.status, t.progress_percent, t.transferred_bytes, t.eta_secs) = ("completed", 100.0, t.track.size_bytes, 0);
+                    true
+                });
+            }
+            Some(Err(e)) => {
                 log!("sending {} to {remote} stopped: {e}", rel_path(&track));
-                let _ = self.p2p.send_json(&link, json!({ "type": "file_error", "transferId": id, "error": e })).await;
                 self.p2p.fail(&id, e);
             }
+            None => {}
         }
     }
 
-    async fn on_chunk(&self, remote: &str, frame: Vec<u8>) {
+    async fn on_chunk(&self, remote: &str, link: &Link, frame: Vec<u8>) {
         let Some((id, offset, chunk)) = decode_chunk(&frame) else { return };
-        let Some(download) = self.p2p.download(id).filter(|d| d.peer == remote && !d.cancelled.load(Ordering::Relaxed)) else { return };
+        let Some(download) = self.p2p.download(id).filter(|d| d.peer == remote && !d.cancelled.load(Ordering::Relaxed) && !d.failed.load(Ordering::Relaxed)) else { return };
         let received = download.received.load(Ordering::Relaxed);
         let end = received + chunk.len() as u64;
         // Channels are ordered, so anything else is a peer that writes where it shouldn't, or without end.
@@ -688,7 +748,13 @@ impl Daemon {
                 download.received.store(end, Ordering::Relaxed);
                 download.events.send(Event::Progress)
             }
-            Err(e) => download.events.send(Event::Done(Err(e))),
+            Err(e) => {
+                download.failed.store(true, Ordering::Relaxed);
+                let _ = self.p2p.send_json(link, json!({ "type": "file_result", "transferId": id, "error": e.error })).await;
+                // Stops older peers, which don't know file_result.
+                let _ = self.p2p.send_json(link, json!({ "type": "cancel_file", "transferId": id })).await;
+                download.events.send(Event::Done(Err(e)))
+            }
         };
     }
 
@@ -749,7 +815,7 @@ impl Daemon {
     /// Downloads `track` from `peer` into the download folder, with retries; `from` resumes a partial file.
     pub fn download(self: &Arc<Self>, id: String, peer: String, peer_user: &str, track: TrackMetadata, from: u64) {
         let (events, rx) = mpsc::unbounded_channel();
-        let download = Arc::new(Download { peer: peer.clone(), track: track.clone(), received: from.into(), cancelled: false.into(), events });
+        let download = Arc::new(Download { peer: peer.clone(), track: track.clone(), received: from.into(), cancelled: false.into(), failed: false.into(), events });
         {
             let mut downloads = self.p2p.downloads.lock().expect("downloads lock");
             if downloads.contains_key(&id) {
@@ -810,7 +876,8 @@ impl Daemon {
             return Err("Cancelled".to_string().into());
         }
         let offset = download.received.load(Ordering::Relaxed);
-        self.p2p.send_json(&link, json!({ "type": "request_file", "transferId": id, "blake3_hash": download.track.blake3_hash, "offset": offset })).await?;
+        download.failed.store(false, Ordering::Relaxed);
+        self.p2p.send_json(&link, json!({ "type": "request_file", "transferId": id, "blake3_hash": download.track.blake3_hash, "offset": offset, "confirms": true })).await?;
         loop {
             match tokio::time::timeout(STALL_TIMEOUT, events.recv()).await {
                 Ok(Some(Event::Progress)) => self.p2p.update(id, |t| t.progress(download.received.load(Ordering::Relaxed))),
@@ -847,9 +914,12 @@ impl Daemon {
         self.p2p.changed.send_modify(|n| *n += 1);
         let Some(transfer) = transfer.filter(|t| t.status != "completed") else { return };
         if transfer.r#type == "upload" {
-            if !transfer.finished() {
-                self.p2p.cancelled_uploads.lock().expect("uploads lock").insert(id.into());
+            if let Some(link) = self.p2p.link(&transfer.peer_id)
+                && !transfer.finished()
+            {
+                let _ = self.p2p.send_json(&link, json!({ "type": "file_error", "transferId": id, "error": "Cancelled by the peer" })).await;
             }
+            self.p2p.end_upload(&transfer.peer_id, id, Err("Cancelled".into()));
             return;
         }
         if let Some(download) = self.p2p.download(id) {

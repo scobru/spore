@@ -387,6 +387,8 @@ export class RustDataChannel extends EventTarget {
   bufferedAmount = 0;
   onopen: ((ev: Event) => void) | null = null;
   onclose: ((ev: Event) => void) | null = null;
+  /** A message couldn't be sent. */
+  onerror: ((ev: Event) => void) | null = null;
   /** May return a promise: the libp2p transport makes the peer wait until it settles. */
   onmessage: ((ev: MessageEvent) => unknown) | null = null;
 
@@ -420,7 +422,10 @@ export class RustDataChannel extends EventTarget {
     this.sendQueue = this.sendQueue
       .then(() => this.transport.send(channel, bytes, isText))
       .then(() => {})
-      .catch((e) => console.error(`[rtc] send on channel ${channel} failed:`, e))
+      .catch((e) => {
+        console.error(`[rtc] send on channel ${channel} failed:`, e);
+        this.onerror?.(new Event('error'));
+      })
       .finally(() => {
         this.bufferedAmount -= bytes.byteLength;
       });
