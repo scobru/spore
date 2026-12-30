@@ -153,6 +153,7 @@ Spore separates **Catalog Discovery** from **Data Transfer**: the first goes thr
 ### 4.1 Catalog Discovery (Freenet Contracts)
 - A user's shared library is published as a **catalog**: plain JSON with each track's relative path, tags, format, bitrate, duration, size and BLAKE3 hash.
 - The **directory** (room `spore-p2p-directory-v1`) lists peers: a random peer ID made on first run, username, track count, last-seen time and, in libp2p mode, libp2p addresses. It keeps the 64 most recent peers and the 32 most recent connection signals.
+- A peer that never chose a username is shown as `user_` plus the end of its peer ID; clients up to 0.7 publish `me_sovereign` for it, which is shown the same way.
 - **No authentication**: entries aren't signed, so anyone can publish under any peer ID or username.
 - A contract holds 2000 tracks, so a larger library spans several: page 0 in room `spore-catalog:<peer>`, page n in `spore-catalog:<peer>:<n>`, up to 50 pages (100 000 tracks). Pages of one publish share a `ts` and go out last first; readers stop at a page that is missing, not full, or older than page 0. Spore up to 0.6.4 reads only page 0.
 - Search is local: Spore fetches the catalogs of peers seen in the last 10 minutes and filters them on the user's machine. Queries don't leave it.

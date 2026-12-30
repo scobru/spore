@@ -156,17 +156,25 @@ export function getOrCreatePeerId(): string {
   }
 }
 
+/** What every peer without a username was called up to 0.7: it says nothing about who that is, so we never show it. */
+const LEGACY_DEFAULT_USERNAME = "me_sovereign";
+
+/** The name to show for a peer: its username, or one made from its peer ID if it never chose any. */
+export function displayName(peerId: string, username: string | null): string {
+  return username && username !== LEGACY_DEFAULT_USERNAME ? username : `user_${peerId.slice(-6)}`;
+}
+
 export function getStoredUsername(): string {
+  let stored: string | null = null;
   try {
-    return localStorage.getItem("spore_username") || "me_sovereign";
-  } catch {
-    return "me_sovereign";
-  }
+    stored = localStorage.getItem("spore_username");
+  } catch {}
+  return displayName(getOrCreatePeerId(), stored);
 }
 
 export function setStoredUsername(name: string): void {
   try {
-    localStorage.setItem("spore_username", name.trim() || "me_sovereign");
+    localStorage.setItem("spore_username", name.trim());
   } catch {}
 }
 
@@ -440,7 +448,8 @@ export async function fetchNetworkCatalogs(
     const now = Date.now();
     const peers = Object.values(dirState.peers)
       .filter((p) => p.peer_id === myPeerId || now - p.ts < ONLINE_WINDOW_MS)
-      .sort((a, b) => b.ts - a.ts);
+      .sort((a, b) => b.ts - a.ts)
+      .map((p) => ({ ...p, username: displayName(p.peer_id, p.username) }));
 
     const results: SearchResult[] = [];
     for (const peer of peers) {
@@ -639,17 +648,19 @@ export class FreenetP2pNode {
       });
     }, 3000);
 
-    const announce = () => {
-      if (!this.api || this.stopped) return;
-      const entry = peerEntry(this.myPeerId, getStoredUsername(), this.getShares(), Date.now());
-      void putOrUpdate(this.api, DIRECTORY_ROOM_ID, { peers: { [this.myPeerId]: entry } }).catch((err) =>
-        console.warn("[Spore P2P] announcing presence failed:", err)
-      );
-    };
-    announce();
-    this.presenceTimer = setInterval(announce, PRESENCE_MS);
+    this.announce();
+    this.presenceTimer = setInterval(() => this.announce(), PRESENCE_MS);
 
     if (usingLibp2p()) void this.startLibp2p();
+  }
+
+  /** Publishes our directory entry: our current username, share count and last-seen time. */
+  announce(): void {
+    if (!this.api || this.stopped) return;
+    const entry = peerEntry(this.myPeerId, getStoredUsername(), this.getShares(), Date.now());
+    void putOrUpdate(this.api, DIRECTORY_ROOM_ID, { peers: { [this.myPeerId]: entry } }).catch((err) =>
+      console.warn("[Spore P2P] announcing presence failed:", err)
+    );
   }
 
   /** libp2p mode: accept channels from peers, and publish where we can be reached. */
