@@ -90,7 +90,7 @@ Traditional P2P clients either rely on centralized indexing servers (like origin
 - **Persistent Recovery**: Pauses automatically when a peer goes offline and resumes seamlessly when they reconnect.
 
 ### 3. 📁 High-Performance Local Shares
-- **Rust Multi-Thread Scanner**: Scans deep folder trees (`walkdir`) and parses metadata using `lofty` without blocking the UI.
+- **Rust Multi-Thread Scanner**: Scans deep folder trees (`walkdir`) and parses metadata using `lofty` without blocking the UI. Later scans, also after a restart, read only new and changed files.
 - **BLAKE3 Content Addressing**: Cryptographically hashes files for tamper-proof verification and chunk mapping.
 - **Freenet Manifest Publisher**: Announces your library onto Freenet contracts so peers can discover your shared music.
 

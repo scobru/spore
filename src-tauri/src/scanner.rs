@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
+use std::time::UNIX_EPOCH;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
 use lofty::tag::{Accessor, Tag, TagExt};
@@ -175,6 +177,39 @@ pub fn scan_folder<P: AsRef<Path>>(
     }
 
     Ok(tracks)
+}
+
+/// A scanned file, kept across restarts: unless its size or time changed it isn't read and hashed again.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Scanned {
+    pub modified_ms: u64,
+    pub track: TrackMetadata,
+}
+
+pub fn modified_ms(m: &std::fs::Metadata) -> u64 {
+    m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// `scan_folder`, taking unchanged files from `before` (by path). A file that couldn't be read has an empty hash:
+/// don't remember it.
+pub fn rescan_folder(
+    dir: &Path,
+    before: &HashMap<String, Scanned>,
+    on_progress: impl FnMut(usize, usize),
+) -> Result<Vec<Scanned>, String> {
+    // The time is read before the file is hashed: a file that changes meanwhile is read again next time.
+    let mut times = HashMap::new();
+    let known = |path: &Path, m: &std::fs::Metadata| {
+        let path = path.to_string_lossy();
+        times.insert(path.to_string(), modified_ms(m));
+        let old = before.get(path.as_ref())?;
+        (old.modified_ms == modified_ms(m) && old.track.size_bytes == m.len()).then(|| old.track.clone())
+    };
+    let tracks = scan_folder(dir, known, on_progress)?;
+    Ok(tracks
+        .into_iter()
+        .map(|track| Scanned { modified_ms: times.get(&track.path).copied().unwrap_or(0), track })
+        .collect())
 }
 
 /// Updates audio tags (ID3 / Vorbis) on the actual file on disk.

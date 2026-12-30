@@ -10,8 +10,9 @@ mod system_audio;
 mod transfers;
 mod ws_proxy;
 
-use scanner::{scan_folder, hash_file_blake3, update_track_tags, TrackMetadata, UpdateTagPayload};
-use std::path::PathBuf;
+use scanner::{rescan_folder, hash_file_blake3, update_track_tags, Scanned, TrackMetadata, UpdateTagPayload};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use tauri::Manager;
 use transfers::{
     cancel_download_part as cancel_part_impl, default_download_dir, finalize_download as finalize_impl,
@@ -27,15 +28,40 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| format!("Background task failed: {}", e))?
 }
 
+/// Scans `folder`, reading only the files that are new or changed since the scans remembered in `cache`.
+fn scan_with_cache(folder: &Path, cache: &Path, on_progress: impl FnMut(usize, usize)) -> Result<Vec<TrackMetadata>, String> {
+    // Missing or unreadable: everything is read again.
+    let mut known: HashMap<String, Scanned> = std::fs::read(cache)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Vec<Scanned>>(&b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| (s.track.path.clone(), s))
+        .collect();
+    let found = rescan_folder(folder, &known, on_progress)?;
+    // Nothing found may be a drive that isn't mounted: keep what we know for when it's back.
+    if !found.is_empty() {
+        // Files of other folders stay; this one's are replaced, so deleted files go.
+        known.retain(|path, _| !Path::new(path).starts_with(folder));
+        let keep: Vec<&Scanned> = known.values().chain(found.iter().filter(|s| !s.track.blake3_hash.is_empty())).collect();
+        if let Err(e) = serde_json::to_vec(&keep).map_err(|e| e.to_string()).and_then(|b| replace_file(cache, &b)) {
+            eprintln!("[spore] the next scan will read every file again: {e}");
+        }
+    }
+    Ok(found.into_iter().map(|s| s.track).collect())
+}
+
 /// `on_progress` receives `[done, total]` in files, at most every 100 ms: a big library has thousands of them.
 #[tauri::command]
 async fn scan_music_folder(
+    app: tauri::AppHandle,
     folder_path: String,
     on_progress: tauri::ipc::Channel<(usize, usize)>,
 ) -> Result<Vec<TrackMetadata>, String> {
+    let cache = library_path(&app)?.with_file_name("scan-cache.json");
     blocking(move || {
         let mut last: Option<std::time::Instant> = None;
-        scan_folder(folder_path, |_, _| None, |done, total| {
+        scan_with_cache(Path::new(&folder_path), &cache, |done, total| {
             if done == total || last.is_none_or(|t| t.elapsed().as_millis() >= 100) {
                 last = Some(std::time::Instant::now());
                 let _ = on_progress.send((done, total));
@@ -74,6 +100,16 @@ fn library_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("library.json"))
 }
 
+/// Write then rename, so a crash mid-write can't leave a truncated file behind.
+fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("Failed to create {}: {}", dir.display(), e))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, bytes).map_err(|e| format!("Failed to write {}: {}", tmp.display(), e))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("Failed to replace {}: {}", path.display(), e))
+}
+
 /// Returns the saved library, or `null` if none has been saved yet.
 #[tauri::command]
 async fn load_library(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
@@ -91,17 +127,7 @@ async fn load_library(app: tauri::AppHandle) -> Result<Option<serde_json::Value>
 #[tauri::command]
 async fn save_library(app: tauri::AppHandle, tracks: serde_json::Value) -> Result<(), String> {
     let path = library_path(&app)?;
-    blocking(move || {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("Failed to create {}: {}", dir.display(), e))?;
-        }
-        // Write then rename, so a crash mid-write can't leave a truncated library behind.
-        let tmp = path.with_extension("json.tmp");
-        let bytes = serde_json::to_vec(&tracks).map_err(|e| e.to_string())?;
-        std::fs::write(&tmp, bytes).map_err(|e| format!("Failed to write {}: {}", tmp.display(), e))?;
-        std::fs::rename(&tmp, &path).map_err(|e| format!("Failed to replace {}: {}", path.display(), e))
-    })
-    .await
+    blocking(move || replace_file(&path, &serde_json::to_vec(&tracks).map_err(|e| e.to_string())?)).await
 }
 
 #[tauri::command]
@@ -322,4 +348,44 @@ pub fn run() {
                 app.state::<rtc_node::RtcNodeState>().kill();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scan_cache_outlives_a_restart_and_a_missing_drive() {
+        let dir = std::env::temp_dir().join(format!("spore-scan-cache-{}", std::process::id()));
+        let (music, other, cache) = (dir.join("music"), dir.join("other"), dir.join("data/scan-cache.json"));
+        for (folder, names) in [(&music, &["same.txt", "changed.txt", "gone.txt"][..]), (&other, &["other.txt"])] {
+            std::fs::create_dir_all(folder).unwrap();
+            names.iter().for_each(|n| std::fs::write(folder.join(n), n).unwrap());
+        }
+        let scan = |folder: &Path| {
+            let mut found: Vec<_> = scan_with_cache(folder, &cache, |_, _| {}).unwrap().into_iter().map(|t| (t.filename, t.title)).collect();
+            found.sort();
+            found
+        };
+        assert_eq!((scan(&music).len(), scan(&other).len()), (3, 1));
+        // A marker in the cache file shows which files were taken from there.
+        let mut saved: Vec<Scanned> = serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+        assert_eq!(saved.len(), 4, "scanning a folder keeps what is known of the others");
+        saved.iter_mut().for_each(|s| s.track.title = "remembered".into());
+        std::fs::write(&cache, serde_json::to_vec(&saved).unwrap()).unwrap();
+
+        std::fs::rename(&music, dir.join("unmounted")).unwrap();
+        assert!(scan(&music).is_empty());
+        std::fs::rename(dir.join("unmounted"), &music).unwrap();
+        std::fs::write(music.join("changed.txt"), "other content").unwrap();
+        std::fs::remove_file(music.join("gone.txt")).unwrap();
+        let expected = [("changed.txt".to_string(), "changed.txt".to_string()), ("same.txt".into(), "remembered".into())];
+        assert_eq!(scan(&music), expected);
+        let saved = std::fs::read_to_string(&cache).unwrap();
+        assert!(!saved.contains("gone.txt") && saved.contains("other.txt"));
+
+        std::fs::write(&cache, "{ broken").unwrap();
+        assert_eq!(scan(&music)[1].1, "same.txt", "a broken cache is read as none");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

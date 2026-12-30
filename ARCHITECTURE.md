@@ -107,7 +107,7 @@ pub struct TrackMetadata {
 ### 2.2 Tauri Commands Exposed to Frontend
 The full list is in `src-tauri/src/lib.rs`. The main ones for files:
 1. **`scan_music_folder`**
-   Scans the directory provided, reports progress as it goes, and returns the typed tracks to the frontend.
+   Scans the directory provided, reports progress as it goes, and returns the typed tracks to the frontend. Files whose size and modification time haven't changed since an earlier scan aren't read again: they come from `scan-cache.json` in the app's data folder.
 2. **`compute_file_hash(file_path: String) -> Result<String, String>`**
    Computes the BLAKE3 hash for an individual file on disk.
 3. **`read_file_chunk`**, **`write_file_chunk`**, **`finalize_download`**
