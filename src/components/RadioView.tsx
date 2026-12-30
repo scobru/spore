@@ -807,7 +807,11 @@ export const RadioView: FC<RadioViewProps> = ({
       update();
     };
     const released = libp2p.acquireBroadcast(activeBroadcastStream);
-    released.catch((err) => setFreenetError(`libp2p broadcast failed${webrtcBlocked() ? '' : '; listeners connect over WebRTC'}: ${err instanceof Error ? err.message : String(err)}`));
+    released.catch((err) => {
+      // Not an error in the UI while WebRTC can take over: the station is live.
+      if (webrtcBlocked()) setFreenetError(`libp2p broadcast failed: ${err instanceof Error ? err.message : String(err)}`);
+      else console.warn('[libp2p] broadcast failed; listeners connect over WebRTC:', err);
+    });
     return () => {
       libp2p.onRadioListener = null;
       void released.then((release) => release(), () => {});
