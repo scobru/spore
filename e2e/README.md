@@ -17,6 +17,7 @@ nix develop .#e2e -c node e2e/run.mjs --list    # --only a,b · --skip a,b · --
 | chat-lobby | #lobby messages both ways over the Freenet testnet |
 | search-download | A publishes its catalog; B finds a track and downloads it over libp2p, byte for byte |
 | radio-freenet-link | the #lobby "Live radios" listing, the spore:radio: link, now playing and a track change |
+| radio-short-link | A ticks Short web link: its station reaches a stand-in SporeFM hub unlisted, with an invite; B pastes the short link and hears A; stopping takes it off the hub |
 | radio-relay-fallback | B listens through the relay; the relay dies; B keeps hearing A directly |
 | radio-dj-mic | DJ talkover with the mock microphone: B sees DJ ON MIC, the music ducks and comes back |
 | lobby-future-station | a #lobby station dated a year ahead stays out of B's "Live radios" |
@@ -35,6 +36,8 @@ nix develop .#e2e -c node e2e/run.mjs --list    # --only a,b · --skip a,b · --
 - Onion-only connections over Tor themselves (they need the public Tor network, or a private one in the harness).
 - The webview's own WebRTC (Windows, macOS): the harness's WebKit has none, so WebRTC here is always Rust's.
 - The daemon's web UI in a browser: the scenario calls its HTTP API as the page does, but doesn't click through it.
+- The short link opened in a browser (`/r/<room>` on SporeFM, then `listen/`): the server is in the sporefm repo, and the
+  page loads its libp2p SDK from the web. It would take a SporeFM checkout, a Chromium and a local copy of the SDK.
 - Radio sources other than the playlist: Mic / Line-In, System Audio (the per-instance PulseAudio would make it
   testable), Stream URL (needs a local HTTP stream).
 

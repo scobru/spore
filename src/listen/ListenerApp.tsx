@@ -15,6 +15,25 @@ const formatSeconds = (secs: number) => {
 /** The invite in the page's #fragment, so a link can carry it: listen/#lp2p:… */
 const inviteFromHash = () => decodeURIComponent(location.hash.slice(1));
 
+/** The room a short link (SporeFM's /r/<room>) asks for: listen/?station=<room> */
+const ROOM = /^[\w-]{3,64}$/.exec(new URLSearchParams(location.search).get('station') ?? '')?.[0] ?? null;
+const HUB_POLL_MS = 20_000;
+
+/** What the hub serving this page says about a station; null when it's off air. */
+interface HubEntry {
+  name: string;
+  /** `spore:radio:` link */
+  spore: string;
+  /** `lp2p:` invite; empty if the station can't be heard in a browser */
+  lp2p: string;
+}
+async function hubStation(room: string): Promise<HubEntry | null> {
+  const res = await fetch(new URL(`../api/live/${room}`, location.href), { cache: 'no-store' });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
 const peerOf = (invite: string): string | null => {
   try {
     return (JSON.parse(atob(invite.trim().slice('lp2p:'.length))) as { peer?: string }).peer ?? null;
@@ -23,9 +42,12 @@ const peerOf = (invite: string): string | null => {
   }
 };
 
-/** A standalone Spore radio listener: paste an `lp2p:` invite, listen in the browser. */
+/** A standalone Spore radio listener: open a station's short link or paste an `lp2p:` invite, listen in the browser. */
 export function ListenerApp() {
   const [invite, setInvite] = useState(inviteFromHash);
+  /** The short link's station: undefined until the hub answers, null when off air. */
+  const [entry, setEntry] = useState<HubEntry | null>();
+  const [hubError, setHubError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const [state, setState] = useState<ConnState | null>(null);
   const [route, setRoute] = useState<Route | null>(null);
@@ -39,7 +61,7 @@ export function ListenerApp() {
   const stopRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    const onHash = () => setInvite(inviteFromHash());
+    const onHash = () => !ROOM && setInvite(inviteFromHash());
     addEventListener('hashchange', onHash);
     void opusUnsupported().then((why) => why && setError(why));
     // Start the node right away: tuning in is faster once it has reached a relay.
@@ -48,6 +70,29 @@ export function ListenerApp() {
       .catch((err) => setError(`Starting libp2p-rtc failed: ${err instanceof Error ? err.message : String(err)}`));
     return () => removeEventListener('hashchange', onHash);
   }, []);
+
+  // Keeps the short link's invite current until the click: tuning in must start in the click itself, with no
+  // request before it, and a station off air now shows up when it goes live.
+  useEffect(() => {
+    if (!ROOM || listening) return;
+    let done = false;
+    const poll = () =>
+      void hubStation(ROOM).then(
+        (found) => {
+          if (done) return;
+          setHubError(null);
+          setEntry(found);
+          setInvite(found?.lp2p ?? '');
+        },
+        (err) => !done && setHubError(err instanceof Error ? err.message : String(err))
+      );
+    poll();
+    const timer = setInterval(poll, HUB_POLL_MS);
+    return () => {
+      done = true;
+      clearInterval(timer);
+    };
+  }, [listening]);
 
   useEffect(() => {
     setSeconds(0);
@@ -178,26 +223,53 @@ export function ListenerApp() {
 
       <main className="flex-1 overflow-y-auto p-4 md:p-6">
         <div className="max-w-6xl mx-auto flex flex-col gap-5">
-          <form onSubmit={onSubmit} className="bg-neutral-900/90 border border-neutral-800 rounded-xl p-4 shadow-sm">
-            <label htmlFor="invite" className="text-xs font-mono text-neutral-400 uppercase font-semibold block mb-3">
-              Invite Code
-            </label>
-            <textarea
-              id="invite"
-              value={invite}
-              onChange={(e) => setInvite(e.target.value)}
-              disabled={listening}
-              rows={3}
-              placeholder="lp2p:…"
-              className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-2 font-mono text-[11px] text-neutral-100 resize-none focus:outline-none focus:border-cyan-500 disabled:opacity-60"
-            />
-            {!listening && (
-              <p className="mt-2 text-[11px] font-mono text-neutral-500">
-                In Spore: Radio FM → Broadcast → Advanced → Generate Invite Code, then paste it here.
-              </p>
-            )}
-            {error && <p className="mt-2 text-[11px] font-mono text-rose-400">{error}</p>}
-          </form>
+          {ROOM ? (
+            <div className="bg-neutral-900/90 border border-neutral-800 rounded-xl p-4 shadow-sm">
+              <div role="status">
+                <div className="text-base font-bold text-neutral-100 break-words">{entry?.name ?? 'Spore station'}</div>
+                <p className="mt-1 text-xs text-neutral-400">
+                  {listening
+                    ? 'You are tuned in.'
+                    : entry === undefined
+                      ? hubError
+                        ? "Can't look up this station right now. Trying again…"
+                        : 'Looking up the station…'
+                      : !entry
+                        ? 'Not on air right now. Keep this page open: it checks again every few seconds.'
+                        : entry.lp2p
+                          ? 'On air. Press Listen to tune in.'
+                          : "On air, but it can't be played in a browser right now."}
+                </p>
+              </div>
+              {entry?.spore && (
+                <a href={entry.spore} className="mt-3 inline-block text-xs font-mono text-cyan-400 underline">
+                  Open in Spore
+                </a>
+              )}
+              {error && <p className="mt-2 text-[11px] font-mono text-rose-400">{error}</p>}
+            </div>
+          ) : (
+            <form onSubmit={onSubmit} className="bg-neutral-900/90 border border-neutral-800 rounded-xl p-4 shadow-sm">
+              <label htmlFor="invite" className="text-xs font-mono text-neutral-400 uppercase font-semibold block mb-3">
+                Invite Code
+              </label>
+              <textarea
+                id="invite"
+                value={invite}
+                onChange={(e) => setInvite(e.target.value)}
+                disabled={listening}
+                rows={3}
+                placeholder="lp2p:…"
+                className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-2 font-mono text-[11px] text-neutral-100 resize-none focus:outline-none focus:border-cyan-500 disabled:opacity-60"
+              />
+              {!listening && (
+                <p className="mt-2 text-[11px] font-mono text-neutral-500">
+                  In Spore: Radio FM → Broadcast → Advanced → Generate Invite Code, then paste it here.
+                </p>
+              )}
+              {error && <p className="mt-2 text-[11px] font-mono text-rose-400">{error}</p>}
+            </form>
+          )}
 
           <div className="bg-neutral-900/90 border border-neutral-800 rounded-xl p-5 shadow-sm">
             <div className="flex items-center justify-between gap-2 mb-4">

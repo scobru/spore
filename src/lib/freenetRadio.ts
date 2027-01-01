@@ -101,13 +101,15 @@ export async function radioContractKey(roomId: string): Promise<{
   return { key, code, params };
 }
 
-/** Extract the room ID from `spore:radio:<id>`, `spore://radio/<id>`, markdown links, or a plain ID. */
+/** Extract the room ID from `spore:radio:<id>`, `spore://radio/<id>`, a short web link (`https://<hub>/r/<id>`), markdown links, or a plain ID. */
 export function normalizeRoomId(input: string): string {
   const trimmed = input.trim();
   const md = /\[[^\]]+\]\((?:spore:radio:|spore:\/\/radio\/|#\/?spore-radio[\/=])([a-zA-Z0-9_-]{3,64})\)/i.exec(trimmed);
   if (md) return md[1];
   const uri = /(?:spore:radio:|spore:\/\/radio\/|#\/?spore-radio[\/=])([a-zA-Z0-9_-]{3,64})/i.exec(trimmed);
   if (uri) return uri[1];
+  const web = /https?:\/\/[^\s/]+\/(?:r\/|listen\/\?station=)([a-zA-Z0-9_-]{3,64})/i.exec(trimmed);
+  if (web) return web[1];
   return trimmed;
 }
 
