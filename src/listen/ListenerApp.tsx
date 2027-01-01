@@ -4,7 +4,7 @@ import { StationHeader } from '../components/StationHeader';
 import { LinerNotesCard } from '../components/LinerNotesCard';
 import { pushSessionHistory, type SessionHistoryEntry } from '../lib/linerNotes';
 import { isLibp2pInvite, shortPeer, type RadioMeta } from '../lib/libp2pRadio';
-import { ConnState, opusUnsupported, Route, startNode, tuneIn } from './radio';
+import { ConnState, Route, startNode, tuneIn } from './radio';
 
 const formatSeconds = (secs: number) => {
   const m = Math.floor(secs / 60);
@@ -63,7 +63,6 @@ export function ListenerApp() {
   useEffect(() => {
     const onHash = () => !ROOM && setInvite(inviteFromHash());
     addEventListener('hashchange', onHash);
-    void opusUnsupported().then((why) => why && setError(why));
     // Start the node right away: tuning in is faster once it has reached a relay.
     startNode()
       .then((node) => setMyPeer(node.peerId))
@@ -125,17 +124,17 @@ export function ListenerApp() {
     setListening(true);
     setState('connecting');
     try {
-      const { stream, stop: stopTuning } = await tuneIn(invite, {
+      stopRef.current = await tuneIn(invite, {
+        onStream: (stream) => {
+          if (!audioRef.current) return;
+          audioRef.current.srcObject = stream;
+          void audioRef.current.play().catch((err) => console.warn('[listen] play() failed:', err));
+        },
         onState: setState,
         onRoute: setRoute,
         onLost: (n) => setLost((l) => l + n),
         onStation: setStation,
       });
-      stopRef.current = stopTuning;
-      if (audioRef.current) {
-        audioRef.current.srcObject = stream;
-        void audioRef.current.play().catch(() => {});
-      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       // The broadcaster's node is up but nothing on it takes radio listeners: Spore isn't
@@ -145,6 +144,7 @@ export function ListenerApp() {
           ? `The broadcaster isn't broadcasting this any more: ask for a new invite code. (${message})`
           : message
       );
+      if (audioRef.current) audioRef.current.srcObject = null;
       setListening(false);
       setState(null);
     }

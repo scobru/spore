@@ -37,7 +37,7 @@ nix develop .#e2e -c node e2e/run.mjs --list    # --only a,b · --skip a,b · --
 - The webview's own WebRTC (Windows, macOS): the harness's WebKit has none, so WebRTC here is always Rust's.
 - The daemon's web UI in a browser: the scenario calls its HTTP API as the page does, but doesn't click through it.
 - The short link opened in a browser (`/r/<room>` on SporeFM, then `listen/`): the server is in the sporefm repo, and the
-  page loads its libp2p SDK from the web. It would take a SporeFM checkout, a Chromium and a local copy of the SDK.
+  page loads its libp2p SDK from the web. Only its Opus decoder has a check (`npm run test:listen-opus`). It would take a SporeFM checkout, a Chromium and a local copy of the SDK.
 - Radio sources other than the playlist: Mic / Line-In, System Audio (the per-instance PulseAudio would make it
   testable), Stream URL (needs a local HTTP stream).
 
