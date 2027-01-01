@@ -1,15 +1,18 @@
 // Tuning in to a Spore libp2p broadcast from a plain web page: a libp2p-rtc node runs in the page
-// (the published @libp2p-rtc/web SDK), Opus is decoded with WebCodecs, and the PCM plays through
-// Spore's own jitter buffer (startPcmPlayback). The flow mirrors Libp2pLink.listenRadio in
+// (the published @libp2p-rtc/web SDK), Opus is decoded in opus.ts, and the PCM plays through Spore's
+// own jitter buffer (startPcmPlayback). The flow mirrors Libp2pLink.listenRadio in
 // src/lib/libp2p.ts: the relay's copy of the stream first, the broadcaster directly as fallback.
 import { RtcChannel, RtcNode, RtcSubscription } from 'https://free-network.github.io/libp2p-rtc/web/dist/index.js';
 import { decodeLibp2pInvite, parseRadioMessage, RADIO_PROTOCOL, RADIO_PROTOCOL_V2, type RadioMeta } from '../lib/libp2pRadio';
 import { startPcmPlayback } from '../lib/rtc';
+import { opusDecoder } from './opus';
 
 export type ConnState = 'connecting' | 'connected' | 'disconnected';
 export type Route = 'relay' | 'direct';
 
 export interface TuneInCallbacks {
+  /** What to play, silent until tuned in. Called before tuneIn first awaits: iOS only lets play() start inside the click. */
+  onStream: (stream: MediaStream) => void;
   onState: (state: ConnState) => void;
   onRoute: (route: Route) => void;
   /** Frames lost on the way to us (on the relay, or dropped by the broadcaster), as they're reported. */
@@ -17,9 +20,6 @@ export interface TuneInCallbacks {
   /** The station's name, genre, DJ and title, from stations that send them (radio/2). */
   onStation: (meta: RadioMeta) => void;
 }
-
-const OPUS_RATE = 48_000;
-const FRAME_US = 20_000; // Spore sends 20 ms Opus frames (FRAME_SAMPLES in src-tauri/src/rtc.rs)
 
 let node: Promise<RtcNode> | null = null;
 /** The page's libp2p-rtc node, started on first use; its identity persists in localStorage. */
@@ -31,62 +31,20 @@ export function startNode(): Promise<RtcNode> {
   return node;
 }
 
-/** Why this browser can't play a broadcast, or null if it can. */
-export async function opusUnsupported(): Promise<string | null> {
-  if (typeof AudioDecoder === 'undefined') return "This browser can't decode Opus (no WebCodecs AudioDecoder).";
-  const { supported } = await AudioDecoder.isConfigSupported({ codec: 'opus', sampleRate: OPUS_RATE, numberOfChannels: 2 });
-  return supported ? null : "This browser's WebCodecs can't decode Opus.";
-}
-
-const toInt16 = (x: number) => Math.max(-32768, Math.min(32767, Math.round(x * 32767)));
-
-/** Decodes Opus packets to interleaved stereo Int16 PCM, the format Spore's PcmPlayer takes. */
-function opusDecoder(push: (pcm: Int16Array) => void) {
-  let timestamp = 0;
-  const decoder = new AudioDecoder({
-    output: (data) => {
-      const frames = data.numberOfFrames;
-      const planes = [0, Math.min(1, data.numberOfChannels - 1)].map((planeIndex) => {
-        const plane = new Float32Array(frames);
-        data.copyTo(plane, { planeIndex, format: 'f32-planar' });
-        return plane;
-      });
-      data.close();
-      const pcm = new Int16Array(frames * 2);
-      for (let i = 0; i < frames; i++) {
-        pcm[2 * i] = toInt16(planes[0][i]);
-        pcm[2 * i + 1] = toInt16(planes[1][i]);
-      }
-      push(pcm);
-    },
-    error: (err) => console.error('[listen] Opus decoder failed:', err),
-  });
-  decoder.configure({ codec: 'opus', sampleRate: OPUS_RATE, numberOfChannels: 2 });
-  return {
-    decode(packet: Uint8Array) {
-      if (decoder.state !== 'configured') return;
-      decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp, data: packet }));
-      timestamp += FRAME_US;
-    },
-    close() {
-      if (decoder.state !== 'closed') decoder.close();
-    },
-  };
-}
-
 /** How long to wait before telling the broadcaster we're listening again. */
 const PRESENCE_RETRY_MS = 10_000;
 
 /**
- * Tunes in to the broadcast an `lp2p:` invite points at; resolves to the playing audio and a stop
- * function. Call it from a click handler: the AudioContext is created before the first await.
+ * Tunes in to the broadcast an `lp2p:` invite points at; plays into `cb.onStream`'s stream and resolves
+ * to a stop function. Call it from a click handler: the AudioContext is created before the first await.
  */
-export async function tuneIn(inviteCode: string, cb: TuneInCallbacks): Promise<{ stream: MediaStream; stop: () => void }> {
+export async function tuneIn(inviteCode: string, cb: TuneInCallbacks): Promise<() => void> {
   const invite = decodeLibp2pInvite(inviteCode);
   const protocol = invite.v2 ? RADIO_PROTOCOL_V2 : RADIO_PROTOCOL;
   // Ours for this tune-in: the broadcaster counts us as one listener across reconnects.
   const ticket = invite.ticket ?? crypto.randomUUID();
   const { ctx, pcm, stream } = startPcmPlayback();
+  cb.onStream(stream);
   const opus = opusDecoder((frame) => pcm.push(frame));
   let stopped = false;
   let channel: RtcChannel | null = null;
@@ -113,6 +71,7 @@ export async function tuneIn(inviteCode: string, cb: TuneInCallbacks): Promise<{
   const ended = () => !stopped && cb.onState('disconnected');
 
   try {
+    await opus.ready;
     const rtc = await startNode();
 
     // The broadcaster sends us the packets itself.
@@ -195,5 +154,5 @@ export async function tuneIn(inviteCode: string, cb: TuneInCallbacks): Promise<{
     stop();
     throw err;
   }
-  return { stream, stop };
+  return stop;
 }
