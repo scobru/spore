@@ -30,7 +30,7 @@ import {
 import { Track } from '../types';
 import type { RadioBroadcastMixer } from '../lib/radioMixer';
 import { lobby } from '../lib/freenetLobby';
-import { announceToHub, DEFAULT_HUB_URL } from '../lib/sporefmHub';
+import { announceToHub, DEFAULT_HUB_URL, shortLink } from '../lib/sporefmHub';
 import { StationHeader } from './StationHeader';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { daemon } from '../lib/daemon';
@@ -228,7 +228,12 @@ export const RadioView: FC<RadioViewProps> = ({
   const [listInLobby, setListInLobby] = useState(false);
   const [listOnHub, setListOnHub] = useState(() => localStorage.getItem('spore_list_on_sporefm') === 'true');
   useEffect(() => localStorage.setItem('spore_list_on_sporefm', String(listOnHub)), [listOnHub]);
+  const [useShortLink, setUseShortLink] = useState(() => localStorage.getItem('spore_short_link') === 'true');
+  useEffect(() => localStorage.setItem('spore_short_link', String(useShortLink)), [useShortLink]);
   const hubUrl = localStorage.getItem('spore_hub_url') || DEFAULT_HUB_URL;
+  // The short link works only for a station the hub knows, publicly listed or not.
+  const onHub = listOnHub || useShortLink;
+  const [hubError, setHubError] = useState<string | null>(null);
   const [isEditingSettings, setIsEditingSettings] = useState(false);
 
   // --- Freenet P2P Broadcast (1-click automatic signaling) ---
@@ -415,6 +420,9 @@ export const RadioView: FC<RadioViewProps> = ({
     overscan: 10,
   });
   const radioPermalink = `spore:radio:${roomId}`;
+  const shareLink = onHub ? shortLink(hubUrl, roomId) : radioPermalink;
+  const shareLinkRef = useRef(shareLink);
+  shareLinkRef.current = shareLink;
 
   const getNowPlayingLabel = () => {
     if (sourceMode === 'mic') return 'Live Audio Input (Mic / Line-In)';
@@ -848,7 +856,7 @@ export const RadioView: FC<RadioViewProps> = ({
         }
       )
       .then(() => {
-        navigator.clipboard?.writeText(radioPermalink).then(() => {
+        navigator.clipboard?.writeText(shareLinkRef.current).then(() => {
           setCopiedLink(true);
           setTimeout(() => setCopiedLink(false), 2500);
         }).catch(() => {});
@@ -942,23 +950,44 @@ export const RadioView: FC<RadioViewProps> = ({
   const nowPlayingRef = useRef(getNowPlayingLabel);
   nowPlayingRef.current = getNowPlayingLabel;
 
-  // Public listing on the SporeFM hub, opt-in: the web can find the station (and play it, over libp2p).
+  // On the SporeFM hub, opt-in: publicly listed, or only findable by its short link. Playable in a browser over libp2p.
   useEffect(() => {
-    if (!isBroadcasting || !listOnHub) return;
-    const base = { room: roomId, station_name: stationName, dj_name: djName, genre, link: radioPermalink };
+    if (!isBroadcasting || !onHub) return;
+    let stopped = false;
     const publish = async () => {
       // Re-read each beat: the invite changes if the station moves to another relay.
       const invite = usingLibp2p() ? await libp2p.stationInvite().catch(() => '') : '';
-      await announceToHub(hubUrl, { ...base, now_playing: nowPlayingRef.current(), invite }, true);
+      if (stopped) return;
+      const station = { room: roomId, station_name: stationName, dj_name: djName, genre, link: radioPermalink, now_playing: nowPlayingRef.current(), invite };
+      await announceToHub(hubUrl, station, true, listOnHub);
     };
-    const beat = () => void publish().catch((e) => console.warn('[SporeFM hub]', e));
-    beat();
+    const beat = () =>
+      void publish().then(
+        () => !stopped && setHubError(null),
+        (e) => {
+          console.warn('[SporeFM hub]', e);
+          if (!stopped) setHubError(e instanceof Error ? e.message : String(e));
+        }
+      );
+    // Not at once: this runs on every key typed in the station's name, and the hub limits requests.
+    const first = setTimeout(beat, 500);
     const heartbeat = setInterval(beat, 30_000);
     return () => {
+      stopped = true;
+      clearTimeout(first);
       clearInterval(heartbeat);
-      void announceToHub(hubUrl, { ...base, now_playing: '', invite: '' }, false).catch(() => {});
     };
-  }, [isBroadcasting, listOnHub, hubUrl, roomId, radioPermalink, stationName, genre, djName]);
+  }, [isBroadcasting, onHub, listOnHub, hubUrl, roomId, radioPermalink, stationName, genre, djName]);
+
+  // Off the hub when the broadcast stops or it's unticked; not when only the station's details change.
+  useEffect(() => {
+    if (!isBroadcasting || !onHub) return;
+    return () => {
+      setHubError(null);
+      const station = { room: roomId, station_name: '', dj_name: '', genre: '', now_playing: '', link: '', invite: '' };
+      void announceToHub(hubUrl, station, false, true).catch(() => {});
+    };
+  }, [isBroadcasting, onHub, hubUrl, roomId]);
 
   const handleToggleBroadcast = () => {
     if (isBroadcasting) {
@@ -1050,7 +1079,7 @@ export const RadioView: FC<RadioViewProps> = ({
   };
 
   const handleCopyLink = () => {
-    navigator.clipboard.writeText(radioPermalink);
+    navigator.clipboard.writeText(shareLink);
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2500);
   };
@@ -1726,13 +1755,15 @@ export const RadioView: FC<RadioViewProps> = ({
               </div>
 
               <p className="text-xs text-neutral-300 leading-relaxed mb-4">
-                Click <b className="text-emerald-400">Start Broadcast</b> above and share this link (also works on Radica).
-                Anyone with Spore + Freenet who pastes this link will tune in automatically — no invite/answer codes needed.
+                Click <b className="text-emerald-400">Start Broadcast</b> above and share this link{onHub ? '.' : ' (also works on Radica).'}
+                {onHub
+                  ? 'It opens in any browser, no Spore needed, and stays the same at every broadcast. It also works pasted in Spore.'
+                  : 'Anyone with Spore + Freenet who pastes this link will tune in automatically — no invite/answer codes needed.'}
               </p>
 
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <div className="flex-1 bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-2 font-mono text-xs text-neutral-200 truncate select-all">
-                  {radioPermalink}
+                  {shareLink}
                 </div>
                 <button
                   onClick={handleCopyLink}
@@ -1775,6 +1806,23 @@ export const RadioView: FC<RadioViewProps> = ({
                   />
                   List on SporeFM
                 </label>
+                <label
+                  className={`flex items-center gap-1.5 px-2 text-xs font-mono text-neutral-300 select-none ${listOnHub ? 'opacity-60' : 'cursor-pointer'}`}
+                  title={
+                    listOnHub
+                      ? 'Always on for a station listed on SporeFM'
+                      : `A short link for browsers, through ${hubUrl}: it gets your station's details and connection info, but doesn't list it`
+                  }
+                >
+                  <input
+                    type="checkbox"
+                    checked={onHub}
+                    disabled={listOnHub}
+                    onChange={(e) => setUseShortLink(e.target.checked)}
+                    className="accent-rose-500"
+                  />
+                  Short web link
+                </label>
                 {!isBroadcasting && (
                   <button
                     onClick={handleRegenerateRoom}
@@ -1788,6 +1836,10 @@ export const RadioView: FC<RadioViewProps> = ({
 
               {freenetError && (
                 <p className="mt-3 text-xs text-rose-400 font-mono">{freenetError}</p>
+              )}
+
+              {hubError && (
+                <p className="mt-3 text-xs text-rose-400 font-mono">The short link isn't working: {hubError}</p>
               )}
 
               {peers.length > 0 && (
